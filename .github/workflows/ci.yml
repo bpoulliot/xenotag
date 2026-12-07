@@ -170,6 +170,11 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
         run: python scripts/measure_resolution_thresholds.py --self-test
 
+      # U13: stdlib only (the render half imports the app lazily and is not run here).
+      - name: Episode thumbnail probe self-test
+        if: needs.changes.outputs.docs_only != 'true'
+        run: python scripts/measure_episode_thumbs.py --self-test
+
       # B8: scores webhook routes against B5's own item_folders()/InstanceIndex,
       # so a fix that moves those helpers breaks this step, not the probe silently.
       - name: Webhook resolution probe self-test
