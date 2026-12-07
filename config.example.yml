@@ -27,6 +27,13 @@ arr_sync:
   mode: dry_run                  # dry_run | live
   certification_fallback: false  # fill a blank Jellyfin rating from the *arr certification
 
+# A non-US content rating (MA15+, 16, NC16) is replaced by the item's US certificate:
+# its Sonarr/Radarr object's, else TMDB's. TMDB is asked only when a key file is named
+# (a Docker file-secret under /run/secrets; never stored here). Without one, an item
+# with no US certificate gets no rating badge and no rating tag.
+tmdb:
+  api_key_file: ""
+
 # Items Jellyfin no longer has: every scan works out which index rows, and which
 # managed tags on their Sonarr/Radarr series/movie, are stale. "report" changes
 # nothing -- read Settings -> Deleted items before switching to "remove".

@@ -47,7 +47,7 @@ Rendered by the real overlay code over synthetic backgrounds, at the shipped def
 - Tags **interlaced** video `xt-interlaced` when ffprobe's field order says so (`tt`/`bb`/`tb`/`bt`). There is no progressive tag, and a stream that declares no field order is not tagged either way — common: about a third of a sampled library, mostly AV1 and HEVC. Tag only, no badge
 - Extracts **audio track languages** and **codecs** (TrueHD, DTS-HD, AC-3, AAC, etc.)
 - Extracts **subtitle track languages** and formats (PGS, SRT, ASS, embedded vs. external)
-- Reads **content rating** from Jellyfin; optionally falls back to the matched Sonarr/Radarr certification (off by default)
+- Reads **content rating** from Jellyfin and shows a **US certificate** (`R`, `TV-MA`, …) or `Not Rated`; a non-US value (`MA15+`, `16`) is replaced by the item's US certificate from its Sonarr/Radarr object or from TMDB, and an item with none gets no rating badge and no rating tag (see [Content rating](#content-rating)). Optionally also fills a *blank* rating from the matched Sonarr/Radarr certification (off by default)
 
 ### Tag Writing
 - Writes `xt-*` prefixed tags to **Jellyfin**, and to **Sonarr** and **Radarr** once `arr_sync.mode` is `live` — until then the *arr side is a dry run that only counts
@@ -246,6 +246,29 @@ a row is deleted only after its object was stripped. Read the report first (Sett
 `python -m app.deleted_items --report --db /config/state.db` inside the container), then set
 `deleted_items: {mode: remove}`. The mode is not part of the tag configuration, so switching it
 forces no re-tag.
+
+### Content rating
+
+Jellyfin's rating is whatever country's certificate its metadata provider held. xenotag shows and tags
+only these:
+
+- **a US certificate** — `G`, `PG`, `PG-13`, `R`, `NC-17`, `TV-Y`, `TV-Y7`, `TV-Y7-FV`, `TV-G`, `TV-PG`, `TV-14`,
+  `TV-MA` — badge `Rated R`, tag `xt-R`;
+- **`Not Rated`** for `NR`, `Not Rated`, `Unrated` and `Approved` — badge `Not Rated` (no "Rated " prefix), tag
+  `xt-Not-Rated`;
+- for any other value (`MA15+`, `-16`, `NC16`, `12+`, …) **the item's US certificate**: first the matched
+  Sonarr/Radarr object's certification, if it is a US value; then TMDB's US entry (`/tv/{id}/content_ratings`,
+  `/movie/{id}/release_dates`) by the item's TMDB id, **only when `tmdb.api_key_file` is set**. Nothing is mapped by
+  guess: with no US certificate the item gets **no rating badge and no rating tag**.
+
+The US value is never written back to Jellyfin's `OfficialRating`. TMDB is asked once per series/movie per scan, with
+a 5 s timeout and at most 20 requests a second; a failure counts as "not found" and never fails a scan. The scan log
+ends with a `Ratings:` line counting where each rating came from. A poster whose only badge was its rating gets its
+`.orig` back when the rating goes.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `tmdb.api_key_file` | string | `""` | Path to a file holding a TMDB v3 API key. Must resolve under `/run/secrets` (a Docker file-secret); read at scan time, never stored in `config.yml`. Unset = TMDB is never called. |
 
 ### Scanning
 

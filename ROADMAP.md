@@ -65,6 +65,7 @@ is recorded as an *OPERATOR DECISION 2026-09-26* line under the item's sweep not
 | B31 | **A quarter of the media browser's rows are named `Season 01`.** The Item column shows the file's parent folder (`loadMedia()`), and for an episode that is its season folder. **2,469 of production's 9,463 rows** read `Season NN` or `Specials`; the series name is only in the hover title, which a touch screen cannot show. | 2 | 1 | **SHIPPED 2026-10-15** ([#170](https://github.com/bpoulliot/xenotag/pull/170)) · **RELEASED v1.13.0 (2026-10-15)** — see *B31* below | — |
 | B32 | **The tag reconciliation restores what a STALE row says, not what xenotag would write today.** B12(b) takes every row's `tags_applied` as the expected tags. A row goes stale in two ways. First, the scan cannot reach the item: its file fails to probe, so the row keeps an old scan's tags, spelled before B9 (`xt-DD+`, `xt-H.264`). Second, a write lands but is not recorded: B17 records nothing when a write times out. Measured on production at the v1.12.0 deploy: **all 6 candidates of the first scheduled pass are stale rows.** For 2 series, Jellyfin carries the correct `xt-1080p` while their rows still say `720p` (pre-B13), so the pass would ADD `xt-720p` beside it. The other 4 rows date from June to August, their files fail to probe, and the pass would write 6 tags each, 3 of them items with retired pre-B9 spellings. | 2 | 2 | **SHIPPED 2026-10-15 ([#169](https://github.com/bpoulliot/xenotag/pull/169)) · RELEASED v1.13.0 (2026-10-15); clean-up applied 2026-10-15** — (a) + (c) as decided; `python -m app.reconcile_cleanup` removed `xt-720p` from 2 series and a retired spelling from 2. One Piece's row still lists `xt-720p`: its write timed out and landed late, unrecorded (**B33**); harmless under (c). See *B32* below | — |
 | B33 | **The B32 clean-up tool dies on a Jellyfin write timeout, and a write that lands late is never recorded.** `apply()` in `app/reconcile_cleanup.py` calls `set_managed_tags()` with no handler. In the v1.13.0 release's clean-up, One Piece's `POST /Items/{id}` hit httpx's 30 s `ReadTimeout`: the run exited 1 with a traceback, and the items after it in that run were not attempted. The write landed about 2.5 minutes later, but nothing recorded it, so One Piece's `tags_applied` still lists `xt-720p`. | 1 | 1 | **SHIPPED 2026-11-08 ([#186](https://github.com/bpoulliot/xenotag/pull/186)) · RELEASED v1.13.1 (2026-11-26)** — `apply()` catches `httpx.TimeoutException` around the write, records nothing for that item (B17's rule), attempts no later item, and stops with a message naming the item that says the write may still land and that a dry run after a minute shows whether it did; `main()` exits 1 with no traceback. Items written before the timeout stay recorded. See *B33* below | — |
+| B34 | **The content rating xenotag shows and tags is whatever country's certificate Jellyfin holds, and every value gets a "Rated " prefix.** Measured 2026-12-06 on production: 369 items carry a non-US certificate (`MA15+`, `M`, `-16`, `NC16`, `16+`, `12+`, `B-15`, `TP`, …), almost all anime and general TV, and the poster reads "Rated 16" or "Rated M"; 590 carry a not-rated value (`NR`, `Not Rated`, `Unrated`, `Approved`) and read "Rated Not Rated". Badge (`pipeline._make_badge_groups`) and tag (`tagger._rating_tag`) both took `OfficialRating` verbatim. | 4 | 3 | **FIXED 2026-12-06 (PR_B34) — unreleased: the release (queue 82) carries the TMDB key and forces one full re-tag** — `app/ratings.py`: one `normalise_rating(raw, arr_cert, tmdb)` returns `(badge_text, tag_value)` or None for badge and tag; a US certificate passes through, the not-rated family becomes `Not Rated` with no prefix, anything else is replaced by the item's US certificate (the matched *arr's, then TMDB's when `tmdb.api_key_file` is set) or gets no badge and no tag. Poster restored from `.orig` when an item has nothing left to paint. Measured: 0 resolved by the *arr, 152 by TMDB, 217 left with no rating | — |
 | B35 | **Pills are cut off at the poster's edge in Jellyfin's cards.** Operator report 2026-12-06 ("writing its tags off of the posters"). No image FILE has a pill across its edge (0 of 8,938, measured). jellyfin-web shows any poster within 20% of 2:3 as a centred 2:3 crop, and xenotag places pills 1.2% of the width from the FILE's edge, so on a poster that is not exactly 2:3 the crop eats the margin: on production **180 posters lose pill fill** at the card edge, 2,405 more have the pill on the edge (its halo cut), 193 lose part of the margin. Not a regression (see below) | 4 | 2 | **NEEDS DECISION**: which fix — every option changes what 2,778 posters show; (a′) recommended | — |
 | B36 | **A badged poster with no `.orig` becomes its own "original".** `apply_overlay()` backs up the poster only when no `.orig` exists, so if the backup is lost, the next render copies the BADGED poster to `.orig` and paints over it: the old pills stay under the new ones for good. On production 4 badged posters have no `.orig` (all last painted 2026-10-10). The B34 release's full re-tag will repaint them, and its rating text change would leave the old rating pill showing under the new one | 3 | 2 | **NEEDS DECISION**: how to tell a badged file from a clean one (a marker xenotag writes into the JPEG, or a hash of the poster it wrote kept in `state.db`, which is a schema change), and what to do on finding one (skip and warn, or ask Jellyfin for a fresh image) | — |
 
@@ -913,6 +914,51 @@ Relabelled READY.** (b) is not taken; with (a) the retired spellings are never r
 - *Impact.* None today: the clean-up is done, and the stale row is a `partial` that B32 (c) leaves alone.
 - *Shares the cause:* none outside xenotag. Inside it, any client that writes a large series to Jellyfin
   under load: B17 handles it on the scan path; this tool did not.
+
+**B34 — FIXED 2026-12-06 (PR_B34) by overnight queue item 81; UNRELEASED. Decisions: operator, 2026-12-06 (interactive).**
+- *The defect.* `content_rating = jf_rating or arr_cert or None` fed both the badge (`f"Rated {r}"`) and the tag
+  (`xt-{r}`), so the poster showed whichever country's certificate Jellyfin's provider held, and "not rated" values
+  read as ratings.
+- *Operator decisions.* (1) A value is US iff it is one of G, PG, PG-13, R, NC-17, TV-Y, TV-Y7, TV-Y7-FV, TV-G, TV-PG,
+  TV-14, TV-MA. Any other value is replaced by the item's US certificate: (a) the matched Sonarr/Radarr object's
+  `certification` if it is a US value, then (b) TMDB's `US` entry by the item's `ProviderIds.Tmdb`, only when a key
+  file is configured (`tmdb.api_key_file`, under `/run/secrets` by B25's rule, default unset). None found: **no rating
+  badge and no rating tag**. (2) The not-rated family (`NR`, `Not Rated`, `Unrated`, `Approved`) shows `Not Rated`
+  with no prefix; real certificates keep `Rated R`. (3) Badge and tag use the normalised value (tag `xt-Not-Rated`);
+  the old tag leaves through the normal drift path. (4) The US value is NOT written back to `OfficialRating`
+  (`certification_fallback` stays blank-only and off). (5) `RATING_RULE_VERSION` is part of `_tag_config_hash()`,
+  so the first scan after the release is a full re-tag. (6) An item whose only badge was its rating and now has
+  none gets its poster restored from `.orig` (`overlay.restore_original()`), and is refreshed.
+- *Built.* `app/ratings.py` (`normalise_rating`, `TmdbRatings`, `RatingResolver`), `TmdbConfig`, the hash term,
+  `restore_original()`, and a `Ratings:` summary line at the end of each scan. `TmdbRatings` asks once per
+  series/movie per scan (cached, failures too), 5 s timeout, at most 20 requests/s; a failure is "not found",
+  counted and logged without the URL (a v3 key travels in the query string), never a scan error.
+  `tests/test_ratings.py`: every measured raw value, the arr-then-TMDB order, TMDB off / 404 / timeout / 500 / bad
+  JSON, one lookup per series, key-file containment, the hash term, and the stale-poster restore.
+- *Choices the decisions left open.* The not-rated family is terminal: it is not sent to the US lookup. A **blank**
+  rating is untouched (no TMDB call; `certification_fallback` behaves as before), so the 1,206 blank items stay
+  blank. An Episode is never looked up by its own TMDB id (the scan's items are Series and Movie; an episode's id is
+  not its series'). A film's US certificate is the theatrical (type 3) release's, else the first US certification
+  present; it counts only if it is itself a US value (an `NR` there does not become a badge).
+- *Measured 2026-12-06 (`docs/measurements/b34-rating-us.md`, `scripts/measure_rating_normalise.py`, a copy of
+  production `state.db`, 9,047 items, read-only GETs to Jellyfin, the *arrs and TMDB).* 6,882 US (unchanged), 590
+  not-rated, 1,206 blank, **369 non-US**. Of the 369: **step (a) resolves 0** (368 have a matched *arr object, whose
+  certification is non-US for 268 and blank for 101: the *arr holds the same foreign certificate), **step (b) TMDB
+  resolves 152**, **217 have no US certificate and lose their badge and rating tag** (213 TMDB entries with no US
+  rating, 3 not found, 1 with no TMDB id). Without a TMDB key all 369 would lose them.
+- *Release impact.* `_tag_config_hash()` changes for every config (the default's `7a0b22544d89aff4` becomes
+  `14a89cb3482ff03f`): the first scan after the release is a full scan, re-probing all 9,047 files, as for B9 and
+  B13, and it repaints every poster from its `.orig`. Against what the rows last applied: **968 items change badge
+  text** (590 not-rated lose "Rated ", 369 non-US change or vanish, plus 9 whose rating Jellyfin changed since) and
+  **824 change their rating tag** (Jellyfin only: production's `tags.destinations.rating` is `[poster, jellyfin]`).
+  28 items' Jellyfin rating differs from their row. **0 posters** are left with no badge (every painted item has a
+  video badge), so the stale-poster restore touches none today. 4 posters have no `.orig` (B36): the re-badge
+  paints their new rating over the old one until B36 is decided.
+- *Operator step before the release (queue 82).* Name the TMDB key in production: `tmdb: {api_key_file:
+  /run/secrets/tmdb_api_key}` in `config.yml` and a compose file-secret mounting `secrets/tmdb_api_key` into the
+  `xenotag` service. Without it every non-US item loses its rating (369 instead of 217). The key was mounted
+  read-only into the measurement container only; nothing printed or committed it.
+- *Shares the cause:* none — xenotag-only.
 
 **B35 — FILED 2026-12-06 by overnight queue item 80 (measured on production, read-only). NEEDS DECISION.**
 - *The report.* Operator, 2026-12-06: "xenotag has been writing its tags off of the posters recently",

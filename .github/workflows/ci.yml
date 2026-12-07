@@ -205,6 +205,12 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
         run: python scripts/measure_adaptive_palette.py
 
+      # B34: the rating-rule measurement harness; its self-test plants each outcome
+      # (US, not rated, step a, step b, none) and a poster whose only badge was the rating.
+      - name: Rating normalisation probe self-test
+        if: needs.changes.outputs.docs_only != 'true'
+        run: python scripts/measure_rating_normalise.py --self-test
+
       # Catches a hand-edited app/static/ drifting from assets/brand/.
       - name: Brand assets match their sources
         if: needs.changes.outputs.docs_only != 'true'
