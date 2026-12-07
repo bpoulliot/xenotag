@@ -65,9 +65,9 @@ is recorded as an *OPERATOR DECISION 2026-09-26* line under the item's sweep not
 | B31 | **A quarter of the media browser's rows are named `Season 01`.** The Item column shows the file's parent folder (`loadMedia()`), and for an episode that is its season folder. **2,469 of production's 9,463 rows** read `Season NN` or `Specials`; the series name is only in the hover title, which a touch screen cannot show. | 2 | 1 | **SHIPPED 2026-10-15** ([#170](https://github.com/bpoulliot/xenotag/pull/170)) · **RELEASED v1.13.0 (2026-10-15)** — see *B31* below | — |
 | B32 | **The tag reconciliation restores what a STALE row says, not what xenotag would write today.** B12(b) takes every row's `tags_applied` as the expected tags. A row goes stale in two ways. First, the scan cannot reach the item: its file fails to probe, so the row keeps an old scan's tags, spelled before B9 (`xt-DD+`, `xt-H.264`). Second, a write lands but is not recorded: B17 records nothing when a write times out. Measured on production at the v1.12.0 deploy: **all 6 candidates of the first scheduled pass are stale rows.** For 2 series, Jellyfin carries the correct `xt-1080p` while their rows still say `720p` (pre-B13), so the pass would ADD `xt-720p` beside it. The other 4 rows date from June to August, their files fail to probe, and the pass would write 6 tags each, 3 of them items with retired pre-B9 spellings. | 2 | 2 | **SHIPPED 2026-10-15 ([#169](https://github.com/bpoulliot/xenotag/pull/169)) · RELEASED v1.13.0 (2026-10-15); clean-up applied 2026-10-15** — (a) + (c) as decided; `python -m app.reconcile_cleanup` removed `xt-720p` from 2 series and a retired spelling from 2. One Piece's row still lists `xt-720p`: its write timed out and landed late, unrecorded (**B33**); harmless under (c). See *B32* below | — |
 | B33 | **The B32 clean-up tool dies on a Jellyfin write timeout, and a write that lands late is never recorded.** `apply()` in `app/reconcile_cleanup.py` calls `set_managed_tags()` with no handler. In the v1.13.0 release's clean-up, One Piece's `POST /Items/{id}` hit httpx's 30 s `ReadTimeout`: the run exited 1 with a traceback, and the items after it in that run were not attempted. The write landed about 2.5 minutes later, but nothing recorded it, so One Piece's `tags_applied` still lists `xt-720p`. | 1 | 1 | **SHIPPED 2026-11-08 ([#186](https://github.com/bpoulliot/xenotag/pull/186)) · RELEASED v1.13.1 (2026-11-26)** — `apply()` catches `httpx.TimeoutException` around the write, records nothing for that item (B17's rule), attempts no later item, and stops with a message naming the item that says the write may still land and that a dry run after a minute shows whether it did; `main()` exits 1 with no traceback. Items written before the timeout stay recorded. See *B33* below | — |
-| B34 | **The content rating xenotag shows and tags is whatever country's certificate Jellyfin holds, and every value gets a "Rated " prefix.** Measured 2026-12-06 on production: 369 items carry a non-US certificate (`MA15+`, `M`, `-16`, `NC16`, `16+`, `12+`, `B-15`, `TP`, …), almost all anime and general TV, and the poster reads "Rated 16" or "Rated M"; 590 carry a not-rated value (`NR`, `Not Rated`, `Unrated`, `Approved`) and read "Rated Not Rated". Badge (`pipeline._make_badge_groups`) and tag (`tagger._rating_tag`) both took `OfficialRating` verbatim. | 4 | 3 | **FIXED 2026-12-06 ([#198](https://github.com/bpoulliot/xenotag/pull/198)) — unreleased: the release (queue 82) carries the TMDB key and forces one full re-tag** — `app/ratings.py`: one `normalise_rating(raw, arr_cert, tmdb)` returns `(badge_text, tag_value)` or None for badge and tag; a US certificate passes through, the not-rated family becomes `Not Rated` with no prefix, anything else is replaced by the item's US certificate (the matched *arr's, then TMDB's when `tmdb.api_key_file` is set) or gets no badge and no tag. Poster restored from `.orig` when an item has nothing left to paint. Measured: 0 resolved by the *arr, 152 by TMDB, 217 left with no rating | — |
+| B34 | **The content rating xenotag shows and tags is whatever country's certificate Jellyfin holds, and every value gets a "Rated " prefix.** Measured 2026-12-06 on production: 369 items carry a non-US certificate (`MA15+`, `M`, `-16`, `NC16`, `16+`, `12+`, `B-15`, `TP`, …), almost all anime and general TV, and the poster reads "Rated 16" or "Rated M"; 590 carry a not-rated value (`NR`, `Not Rated`, `Unrated`, `Approved`) and read "Rated Not Rated". Badge (`pipeline._make_badge_groups`) and tag (`tagger._rating_tag`) both took `OfficialRating` verbatim. | 4 | 3 | **FIXED 2026-12-06 ([#198](https://github.com/bpoulliot/xenotag/pull/198)) · RELEASED v1.14.0 (2026-12-07), TMDB key wired in production; the full re-tag runs with the first scheduled scan after the deploy (2026-12-07 10:00Z). See *Release v1.14.0*** — `app/ratings.py`: one `normalise_rating(raw, arr_cert, tmdb)` returns `(badge_text, tag_value)` or None for badge and tag; a US certificate passes through, the not-rated family becomes `Not Rated` with no prefix, anything else is replaced by the item's US certificate (the matched *arr's, then TMDB's when `tmdb.api_key_file` is set) or gets no badge and no tag. Poster restored from `.orig` when an item has nothing left to paint. Measured: 0 resolved by the *arr, 152 by TMDB, 217 left with no rating | — |
 | B35 | **Pills are cut off at the poster's edge in Jellyfin's cards.** Operator report 2026-12-06 ("writing its tags off of the posters"). No image FILE has a pill across its edge (0 of 8,938, measured). jellyfin-web shows any poster within 20% of 2:3 as a centred 2:3 crop, and xenotag places pills 1.2% of the width from the FILE's edge, so on a poster that is not exactly 2:3 the crop eats the margin: on production **180 posters lose pill fill** at the card edge, 2,405 more have the pill on the edge (its halo cut), 193 lose part of the margin. Not a regression (see below) | 4 | 2 | **NEEDS DECISION**: which fix — every option changes what 2,778 posters show; (a′) recommended | — |
-| B36 | **A badged poster with no `.orig` becomes its own "original".** `apply_overlay()` backs up the poster only when no `.orig` exists, so if the backup is lost, the next render copies the BADGED poster to `.orig` and paints over it: the old pills stay under the new ones for good. On production 4 badged posters have no `.orig` (all last painted 2026-10-10). The B34 release's full re-tag will repaint them, and its rating text change would leave the old rating pill showing under the new one | 3 | 2 | **NEEDS DECISION**: how to tell a badged file from a clean one (a marker xenotag writes into the JPEG, or a hash of the poster it wrote kept in `state.db`, which is a schema change), and what to do on finding one (skip and warn, or ask Jellyfin for a fresh image) | — |
+| B36 | **A badged poster with no `.orig` becomes its own "original".** `apply_overlay()` backs up the poster only when no `.orig` exists, so if the backup is lost, the next render copies the BADGED poster to `.orig` and paints over it: the old pills stay under the new ones for good. On production 4 badged posters have no `.orig` (all last painted 2026-10-10). The B34 release's full re-tag repaints them; all 4 keep their rating text, so it draws the same pills over the old ones (measured: only the halo is drawn twice) | 3 | 2 | **NEEDS DECISION**: how to tell a badged file from a clean one (a marker xenotag writes into the JPEG, or a hash of the poster it wrote kept in `state.db`, which is a schema change), and what to do on finding one (skip and warn, or ask Jellyfin for a fresh image) | — |
 
 **Build order and release gate, recorded 2026-10-05.** The READY items with no open NEEDS DECISION
 sequence as B22, B18, B15, B14, B8, I11, P4a; B17 (relabelled READY below) builds after B18, since
@@ -298,6 +298,52 @@ manual reconcile, no compose or `config.yml` edit, no \*arr or Jellyfin write.
   2026-10-16. **#36 (U2) is still open** although U2 is done (removal live since 2026-10-10, the re-encode half
   closed 2026-10-10), so it is proposed for closing. Nothing was closed by this release.
 - Record: `~/docker/xenotag/release-1.13.1-20261126/README.md`.
+
+**Release v1.14.0 — LIVE 2026-12-07 04:24Z (overnight queue item 82; operator, 2026-12-06: "xenotag release tonight
+after B34/B35: yes", "xenotag can be restarted at any point", the deploy should trigger one full re-tag).** A minor
+bump, because B34 adds the `tmdb.api_key_file` setting. The Release workflow's push to `main` was refused (I21), so the
+VERSION bump landed as PR #199 (head `40a4741`, CI green), merged as `6b31e43`, and `v1.14.0` was published on that
+commit with `gh release create --generate-notes` at 04:18:48Z. Publish run `47748382182` built
+`ghcr.io/bpoulliot/xenotag:1.14.0` (= `:1.14` = `:latest`), index digest `sha256:79aa2f2a…`, local id
+`7425fa711ee8`. CI on `6b31e43` (push): all green.
+- *What shipped:* **B34** (#198) only. B35 is NEEDS DECISION; its PR #197 merged docs and a measurement script.
+  `git log v1.13.1..244e9fc --first-parent -- app requirements.txt Dockerfile .github` holds #198 alone, and
+  `requirements.txt` and the `Dockerfile` are byte-identical to v1.13.1's.
+- *Full re-tag, expected.* `_tag_config_hash()` for production's `config.yml` is `f57e91dbac6fbe70` on 1.13.1 and in
+  `app_meta`, and **`d96bd4a8f3d068b4`** on `main`. Setting `tmdb.api_key_file` does not move it. The first
+  scheduled scan after the deploy (03:00 MST = **2026-12-07 10:00Z**) therefore runs as a full scan. It re-probes
+  every file, rewrites the changed rating tags, looks up the US certificates, and repaints every poster from its
+  `.orig`. That took about 94 min before. Startup logged `state.db schema: current (revision 0002)`.
+- *Render check on production's own posters.* 50 posters with a clean `.orig`, seed 82: 10 not-rated, 5
+  TMDB-resolved and 5 unresolved non-US, the 5 widest, the 5 with the most pills, and 20 at random. They were
+  rendered by `apply_overlay()` on scratch copies in `--network none` containers. 1.13.1's renders equal the live
+  posters 50/50. Main's code given 1.13.1's `Rated {r}` text is byte-identical to 1.13.1 50/50, so nothing but the
+  rating text changed. With the B34 rating, **21 differ, exactly the 21 whose badge text B34 changes**: 11 not-rated
+  become `Not Rated`, 6 non-US become `Rated TV-MA`/`Rated TV-14`, and 4 lose the rating pill. Every difference sits
+  in the rating band, and the tag stack does not move. The published 1.14.0 image renders byte-identically to `main`.
+- *Probe parity.* The image's `apt-get upgrade` moved ffmpeg 7.1.5 → **7.1.6**, and the re-tag re-probes every file,
+  so `scanner.probe_file()` was run on 250 files (the 50, plus 200 at random) in both images: **250/250 identical**.
+- *Trivy* **0.77.0** (CI's resolved version) with CI's flags. 1.14.0 before the deploy: **0**. The 1.13.0 control:
+  exit 1 (Debian 13.7 486, Pillow 12.3.0 29, certifi 1). The running image after the deploy: 0. The image being
+  replaced, 1.13.1, now carries **420 fixable** (ffmpeg's 9 packages × 46, incl. CRITICAL CVE-2026-135736, and
+  openssl × 6), which 1.14.0's rebuild fixes. *Without `--ignore-unfixed`*, 1.14.0 carries **75 HIGH + 3 CRITICAL**
+  with no Debian fix (libmbedcrypto16 CVE-2026-115490 and CVE-2026-116375, libxml2 CVE-2026-6653, all `affected`).
+  Every one is also in 1.13.1, and nothing was suppressed.
+- *Production wiring* (authorised for this release only). ~/docker PR #1187 gives the `xenotag` service
+  `secrets/tmdb_api_key` as a compose file secret, and `config.yml` gained `tmdb: {api_key_file:
+  /run/secrets/tmdb_api_key}`. Inside the container the key file is read-only, readable by uid 1000, and read by
+  `read_tmdb_key()`. Two read-only lookups from the container resolved (a film → `R`, a series → `TV-MA`). The key
+  was never printed.
+- *Deploy.* Clean stop at 04:24:27Z. Backups in `config/` as `*.bak-20261206-pre-1.14.0`: `state.db` (9,047 rows,
+  rev 0002, hash `f57e91dbac6fbe70`, `integrity_check` ok), `config.yml` (mode 600, from before the `tmdb` key) and
+  the three report files. `:1.13.1` (`9c3f1e852989`) is still pulled. The container came up healthy with 0 restarts.
+  Its startup log has the same 24 lines as 1.13.1's, with 0 warnings, and `/health` reports Jellyfin and all five
+  \*arrs healthy. A Jellyfin read with the configured key returned 200 (a wrong key returned 401).
+- *Rollback (not taken):* stop the container, restore `config.yml.bak-20261206-pre-1.14.0` (1.13.1 has no `tmdb`
+  key), `docker tag ghcr.io/bpoulliot/xenotag:1.13.1 ghcr.io/bpoulliot/xenotag:latest`, then `docker compose up -d
+  --no-deps xenotag`. No schema revision ran. The compose secret is harmless to 1.13.1. After a re-tag has run,
+  1.13.1's next scan sees the hash move back and re-tags everything again.
+- Record: `~/docker/xenotag/release-1.14.0-20261206/README.md`.
 
 **OPERATOR DECISIONS 2026-10-09 (round 5) — release, dependencies, I9, P4, I1, GitHub issues.**
 
@@ -915,7 +961,7 @@ Relabelled READY.** (b) is not taken; with (a) the retired spellings are never r
 - *Shares the cause:* none outside xenotag. Inside it, any client that writes a large series to Jellyfin
   under load: B17 handles it on the scan path; this tool did not.
 
-**B34 — FIXED 2026-12-06 ([#198](https://github.com/bpoulliot/xenotag/pull/198)) by overnight queue item 81; UNRELEASED. Decisions: operator, 2026-12-06 (interactive).**
+**B34 — FIXED 2026-12-06 ([#198](https://github.com/bpoulliot/xenotag/pull/198)) by overnight queue item 81; RELEASED v1.14.0 (2026-12-07, queue 82). Decisions: operator, 2026-12-06 (interactive).**
 - *The defect.* `content_rating = jf_rating or arr_cert or None` fed both the badge (`f"Rated {r}"`) and the tag
   (`xt-{r}`), so the poster showed whichever country's certificate Jellyfin's provider held, and "not rated" values
   read as ratings.
@@ -952,9 +998,10 @@ Relabelled READY.** (b) is not taken; with (a) the retired spellings are never r
   text** (590 not-rated lose "Rated ", 369 non-US change or vanish, plus 9 whose rating Jellyfin changed since) and
   **824 change their rating tag** (Jellyfin only: production's `tags.destinations.rating` is `[poster, jellyfin]`).
   28 items' Jellyfin rating differs from their row. **0 posters** are left with no badge (every painted item has a
-  video badge), so the stale-poster restore touches none today. 4 posters have no `.orig` (B36): the re-badge
-  paints their new rating over the old one until B36 is decided.
-- *Operator step before the release (queue 82).* Name the TMDB key in production: `tmdb: {api_key_file:
+  video badge), so the stale-poster restore touches none today. 4 posters have no `.orig` (B36). All 4 keep
+  their rating (R ×2, PG-13 ×2), so the re-badge draws the same pills over the old ones: the v1.14.0 release's check
+  found only the pill halo drawn twice (largest channel delta 45).
+- *Production step for the release — DONE by queue 82, 2026-12-07 (operator-authorised 2026-12-06).* Name the TMDB key in production: `tmdb: {api_key_file:
   /run/secrets/tmdb_api_key}` in `config.yml` and a compose file-secret mounting `secrets/tmdb_api_key` into the
   `xenotag` service. Without it every non-US item loses its rating (369 instead of 217). The key was mounted
   read-only into the measurement container only; nothing printed or committed it.
@@ -1037,9 +1084,11 @@ Relabelled READY.** (b) is not taken; with (a) the retired spellings are never r
 - *Production, 2026-12-06:* 4 of 8,938 painted posters have no `.orig`. All four were last painted 2026-10-10, and by
   eye each carries one stack of pills (the B35 run's `look/no-orig.png`). Nothing shows why their backups went.
   Another 5 index rows name a poster file that no longer exists.
-- *Why now.* The B34 release (queue 82) forces a full re-tag that repaints every poster. On these 4, its new rating
-  text would be drawn over the old rating pill. The operator can avoid that before the release by having Jellyfin
-  fetch fresh images for those 4 items. The ids are in the B35 run's `inventory.json` (`orig_size` null), not here.
+- *Why now.* The B34 release (queue 82) forces a full re-tag that repaints every poster. Measured before the deploy (v1.14.0
+  record, `b36-double-paint.txt`): all 4 keep their rating text (R ×2, PG-13 ×2), so the repaint draws the same pills
+  over the old ones. Only the halo is drawn twice: largest channel delta 45, and 6,460 to 10,399 pixels per poster
+  change by more than 16, none of it visible at full size by eye. Having Jellyfin fetch fresh images for those 4
+  items still clears it. The ids are in the B35 run's `inventory.json` (`orig_size` null), not here.
 - *Options:* (1) xenotag marks what it writes (a JPEG comment or EXIF field) and refuses to back up a marked file,
   logging a WARNING; (2) it keeps a hash of the poster it wrote in `state.db` (a schema change, so an Alembic
   revision, I3); (3) on finding a marked file with no `.orig`, it asks Jellyfin to refresh the image instead of
@@ -3895,6 +3944,24 @@ webhook resolves the wrong item.)*
 | I18 | **Dependabot round 3 — five bumps (#179–#183), and `main` fails its own security scans until the Pillow one lands.** Pillow 12.3.0 has 37 known vulnerabilities (pip-audit) — Trivy: 28, 5 CRITICAL — all fixed in 13.0.0, so `lint-and-security` and `docker-build` fail on every PR cut from `main` (`c04b15f`), #180–#183 included; only #179 (Pillow 13.0.0, a major) is green | 4 | 2 | **DONE 2026-11-08 · RELEASED v1.13.1 (2026-11-26)** — all five merged: #179 (Pillow 13.0.0; 4,560/4,560 render outputs byte-identical to 12.3.0), #180, #183, #182, #181, each green on its own head. `main` passes `pip-audit` and Trivy again, and **production runs Pillow 13.0.0 since v1.13.1**: 50 of production's own posters rendered byte-identical on 1.13.0 and 1.13.1, and Trivy finds 0 fixable HIGH/CRITICAL in the image. See *I18 — outcome* below and *Release v1.13.1* | — |
 | I19 | **`pydantic-settings` is pinned in `requirements.txt` and imported nowhere** — no `pydantic_settings` import in `app/`, `tests/` or `scripts/` (found in I18 while checking #183); every config model is a plain `BaseModel`, and the env overrides are I8's own code. A dependency nothing uses still costs Dependabot PRs, audit surface and image size | 1 | 1 | **SHIPPED 2026-11-26** ([#194](https://github.com/bpoulliot/xenotag/pull/194)) · **RELEASED v1.13.1 (2026-11-26)** — dropped the pin; the suite, `pip check` and a scratch `uvicorn app.main:app` start prove nothing imported it. See *I19* below | — |
 | I20 | **A docs-only PR ran the whole CI** (~/docker I295): every `.md`-only PR waited on the full suite, the probe self-tests and a no-cache image build plus Trivy, and a branch push ran all of it a second time. Nothing checked that two roadmap items do not share an ID | 2 | 2 | **DONE 2026-11-22** — gate [#192](https://github.com/bpoulliot/xenotag/pull/192); docs-lane proof [#193](https://github.com/bpoulliot/xenotag/pull/193) | — |
+| I21 | **The Release workflow cannot push to `main`.** `release.yml` commits the VERSION bump and runs `git push origin main`; since the `main branch protection` ruleset lost its bypass actors (updated 2026-11-28, the ~/docker I226 decision: no bypass, merge only) GitHub refuses it (run `47747779630`, 2026-12-07: "Changes must be made through a pull request", "3 of 3 required status checks are expected"). Nothing is pushed or tagged, so it fails safe | 3 | 2 | **NEEDS DECISION**: how a release lands its VERSION bump. v1.14.0 used the recipe in *I21* below | — |
+
+**I21 — FILED 2026-12-07 by overnight queue item 82 (found when the v1.14.0 Release run was refused). NEEDS DECISION.**
+- *What happens.* `release.yml` bumps `VERSION`, commits it, and runs `git push origin main`, then pushes the tag and
+  creates the GitHub release with `GH_PAT`. The ruleset on `main` has had no bypass actors since 2026-11-28
+  (`gh api repos/bpoulliot/xenotag/rulesets/15949959`: `bypass_actors: []`, `current_user_can_bypass: never`), so the
+  push is refused and the job stops before tagging. It fails safe: nothing reaches `main`, and no tag or release is made.
+- *How v1.14.0 was released instead* (the same result, through the ruleset): a branch with the VERSION bump only
+  (#199, `chore: release v1.14.0`), CI green on its head, merged with `--match-head-commit`; then
+  `gh release create v1.14.0 --target <merge sha> --title v1.14.0 --generate-notes`. Publishing that release
+  triggered `docker-publish.yml` (event `release`), which read `VERSION` at the tag and built `:1.14.0`, `:1.14`
+  and `:latest`.
+- *Options:* (a) retire `release.yml` and document that recipe (a session can run it with no new secret);
+  (b) have `release.yml` open the bump PR, and create the tag and release from a second workflow when that PR merges;
+  (c) give the release job a bypass. (c) reverses the I226 decision. **Recommended: (a)**, because it has already
+  worked once and needs nothing new.
+- *Shares the cause:* happenhere: the same `release.yml` (`git push origin main` with `GH_PAT`) under a ruleset with no
+  bypass actors (read 2026-12-07), so its next release is refused the same way. Recorded in ~/docker TODO I226.
 
 **I15 — FILED 2026-10-10 from ~/docker I59 (operator, 2026-10-09: "decision 4 — measure first"). NEEDS
 DECISION.** Measured, nothing pushed (evidence and instruments in
