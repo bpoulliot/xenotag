@@ -22,7 +22,8 @@ from .clients.readonly import ReadOnlyTransport
 from .clients.sonarr import SonarrClient
 from .config import AppConfig
 from .deleted_items import run_deleted_items
-from .overlay import BadgeGroup, apply_overlay, order_pills_by_language
+from .overlay import BadgeGroup, apply_overlay, order_pills_by_language, restore_original
+from .ratings import RATING_RULE_VERSION, RatingResolver, rating_badge_text
 from .scanner import RESOLUTION_RULE_VERSION, AudioTrack, MediaInfo, SubTrack, probe_file
 from .state import (
     MediaState,
@@ -114,7 +115,8 @@ def _tag_config_hash(cfg: AppConfig) -> str:
 
     A config change moves it, and so do two code versions on purpose: a tag
     respelling (``TAG_VOCABULARY``) and a resolution-rule change
-    (``RESOLUTION_RULE_VERSION``, roadmap B13). Bumping either makes the upgrade's
+    (``RESOLUTION_RULE_VERSION``, roadmap B13), and a rating-rule change
+    (``RATING_RULE_VERSION``, roadmap B34). Bumping any of them makes the upgrade's
     first scan a full re-tag -- it re-probes every file and writes every changed
     tag, on Jellyfin and on every live *arr -- because otherwise an unchanged file
     keeps what the old code gave it. Nothing else in a release forces one.
@@ -133,6 +135,9 @@ def _tag_config_hash(cfg: AppConfig) -> str:
         # Code too: media_state keeps the class, not the frame size, so a new rule
         # reaches an unchanged file only through a re-probe (B13).
         f"|resolution-rule:{RESOLUTION_RULE_VERSION}"
+        # Code too: which rating an item shows and tags (B34) is decided at scan time,
+        # so a new rule reaches an unchanged item only through a full re-tag.
+        f"|rating-rule:{RATING_RULE_VERSION}"
     )
     # Appended only when switched ON, so the shipped defaults hash the same with
     # them off. Turning either on forces a full re-tag: the next scan re-tags
@@ -466,6 +471,7 @@ def _process_one_item(
     mtime: float,
     info: MediaInfo,
     pending: list[_PendingRecord] | None = None,
+    ratings: RatingResolver | None = None,
 ) -> bool:
     """Tag, overlay, and persist one media item. Returns True if an image was modified.
 
@@ -481,7 +487,15 @@ def _process_one_item(
     jf_rating = item.get("OfficialRating") or ""
     # Counted either way; non-empty only when arr_sync.certification_fallback is on.
     arr_cert = arr.fallback_rating(item) if not jf_rating else ""
-    content_rating = jf_rating or arr_cert or None
+    # B34: the US certificate, or "Not Rated", or None -- the badge and every tag use this.
+    own_ratings = ratings is None
+    if ratings is None:
+        ratings = RatingResolver(cfg)
+    try:
+        content_rating = ratings.resolve(item, jf_rating or arr_cert, arr)
+    finally:
+        if own_ratings:
+            ratings.close()
 
     jf_tags = build_tags(
         info.resolution,
@@ -535,14 +549,17 @@ def _process_one_item(
     groups, rating_group = _make_badge_groups(info, content_rating, cfg)
     modified_path = None
     image_modified = False
-    if groups or rating_group:
-        try:
+    try:
+        if groups or rating_group:
             modified_path = apply_overlay(item_folder, groups, rating_group, cfg.image)
-            if modified_path:
-                image_modified = True
-                jf.refresh_item(item_id)
-        except Exception as exc:
-            log.warning("Overlay error for %s: %s", name, exc)
+        else:
+            # Nothing to paint: an old painted poster must not outlive its badges (B34).
+            modified_path = restore_original(item_folder, cfg.image)
+        if modified_path:
+            image_modified = True
+            jf.refresh_item(item_id)
+    except Exception as exc:
+        log.warning("Overlay error for %s: %s", name, exc)
 
     if not wrote:
         return image_modified
@@ -670,7 +687,7 @@ def _make_badge_groups(
     rating_group: BadgeGroup | None = None
     if img_cfg.show_rating_badge and content_rating and "poster" in dest.rating:
         rating_group = BadgeGroup(
-            [f"Rated {content_rating}"],
+            [rating_badge_text(content_rating)],
             img_cfg.rating_badge_color,
             img_cfg.badge_text_color,
             img_cfg.backup_rating_badge_color,
@@ -735,6 +752,7 @@ def _run_scan(cfg: AppConfig, incremental: bool) -> None:
     # Preload the Sonarr/Radarr catalogues (GETs) and resolve every item to its
     # series/movie on each instance up front -- the claim check needs them all.
     arr = ArrTagSync(cfg, sonarrs, radarrs, source=f"{scan_type} scan", emit=progress.emit)
+    ratings = RatingResolver(cfg)  # B34: one TMDB lookup per series/movie for this whole scan
     if sonarrs or radarrs:
         mode = "LIVE — tags will be written" if arr.live else "dry run — nothing is written"
         progress.emit(f"[xenotag] Preloading Sonarr/Radarr catalogues ({mode})…")
@@ -849,7 +867,7 @@ def _run_scan(cfg: AppConfig, incremental: bool) -> None:
                 progress.emit(f"  scanning: {name}")
                 try:
                     image_modified = _process_one_item(
-                        jf, arr, session, cfg, item, fp, item_root, mtime, info, pending=pending
+                        jf, arr, session, cfg, item, fp, item_root, mtime, info, pending=pending, ratings=ratings
                     )
                     tagged += 1
                     images_modified += image_modified
@@ -905,6 +923,10 @@ def _run_scan(cfg: AppConfig, incremental: bool) -> None:
     if summary := readback.summary():
         log.warning(summary)
         progress.emit(f"[xenotag] {summary}")
+    rating_summary = f"[xenotag] Ratings: {ratings.summary()}"
+    log.info(rating_summary)
+    progress.emit(rating_summary)
+    ratings.close()
     set_meta(session, _TAG_CONFIG_KEY, current_hash)
     finish_scan_run(session, run, scanned=items_count, tagged=tagged, images=images_modified)
     session.close()
@@ -1031,6 +1053,7 @@ def run_arr_dry_run(
         sync.prepare()
         items = _filter_items(jf.get_items(cfg.jellyfin.library_ids or None), cfg)
         sync.resolve_all(items)
+        ratings = RatingResolver(cfg)
         session = _read_only_session(db_path) if db_path else get_session()
         try:
             errors = _unreachable_errors(session)
@@ -1046,7 +1069,7 @@ def run_arr_dry_run(
                     sync.note_unreachable(item, error[1])
                     continue
                 audio, subs = _tracks_from_row(row)
-                rating = jf_rating or arr_cert or None
+                rating = ratings.resolve(item, jf_rating or arr_cert, sync)
                 # The same inputs the scan tagged with, read back from the row -- including
                 # field_order, NULL on a row not re-probed since U5 (so no `xt-interlaced`).
                 tags = {
@@ -1066,6 +1089,7 @@ def run_arr_dry_run(
                 sync.sync_item(item, tags)
         finally:
             session.close()
+            ratings.close()
     finally:
         _close_clients(jf, sonarrs, radarrs)
     report = sync.report()

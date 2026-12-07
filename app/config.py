@@ -62,6 +62,22 @@ class ArrSyncConfig(BaseModel):
     certification_fallback: bool = False
 
 
+class TmdbConfig(BaseModel):
+    # Roadmap B34: where a non-US content rating looks for the item's US
+    # certificate once its Sonarr/Radarr object has none. Optional and unset by
+    # default: with no key file, TMDB is never called. The path (a Docker
+    # file-secret under /run/secrets, B25's rule) is not a secret; the key is
+    # read from it at scan time and never stored in config.yml.
+    api_key_file: str = ""
+
+    @field_validator("api_key_file", mode="before")
+    @classmethod
+    def _blank_key_file(cls, v: object) -> object:
+        if v is None:
+            return ""
+        return v.strip() if isinstance(v, str) else v
+
+
 class DeletedItemsConfig(BaseModel):
     # Roadmap U2: when Jellyfin no longer has an item, its index row and the
     # managed tags on the Sonarr/Radarr object it owned (same folder) are stale.
@@ -360,6 +376,7 @@ class AppConfig(BaseModel):
     sonarr: SonarrConfig = Field(default_factory=SonarrConfig)
     radarr: RadarrConfig = Field(default_factory=RadarrConfig)
     arr_sync: ArrSyncConfig = Field(default_factory=ArrSyncConfig)
+    tmdb: TmdbConfig = Field(default_factory=TmdbConfig)
     deleted_items: DeletedItemsConfig = Field(default_factory=DeletedItemsConfig)
     scan: ScanConfig = Field(default_factory=ScanConfig)
     tags: TagsConfig = Field(default_factory=TagsConfig)
