@@ -609,11 +609,17 @@ docker compose -f docker-compose.dev.yml up -d
 The dev compose mounts `app/` directly into the container so code changes are picked up immediately (uvicorn `--reload`).
 
 ```bash
-# Lint and format before committing
-pip install ruff black
-ruff check app/
-black --check app/
+# Lint and format before committing, with the versions CI runs (pinned in uv.lock;
+# uv: https://docs.astral.sh/uv/)
+uv sync --frozen --no-default-groups --group lint
+uv run --no-sync ruff check app/
+uv run --no-sync black --check app/
 ```
+
+CI installs nothing unpinned: the Python tools and dependencies come from `uv.lock`
+(`uv sync --frozen`), actions are pinned by commit and the base image by digest. A scheduled
+`bump-pins.yml` job moves them together in one dated PR (`scripts/bump_pins.py`) and merges it
+when CI is green.
 
 ---
 

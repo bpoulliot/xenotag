@@ -7,7 +7,7 @@ silently; 5.x raises ValueError. verify_password() swallows exceptions as
 moment 5.x is installed.
 
 These tests hold under both versions: CI runs them on whichever bcrypt
-requirements.txt pins.
+the lock (pyproject.toml / uv.lock) pins.
 """
 
 from __future__ import annotations

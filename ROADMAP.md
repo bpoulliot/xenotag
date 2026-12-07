@@ -3945,6 +3945,7 @@ webhook resolves the wrong item.)*
 | I19 | **`pydantic-settings` is pinned in `requirements.txt` and imported nowhere** — no `pydantic_settings` import in `app/`, `tests/` or `scripts/` (found in I18 while checking #183); every config model is a plain `BaseModel`, and the env overrides are I8's own code. A dependency nothing uses still costs Dependabot PRs, audit surface and image size | 1 | 1 | **SHIPPED 2026-11-26** ([#194](https://github.com/bpoulliot/xenotag/pull/194)) · **RELEASED v1.13.1 (2026-11-26)** — dropped the pin; the suite, `pip check` and a scratch `uvicorn app.main:app` start prove nothing imported it. See *I19* below | — |
 | I20 | **A docs-only PR ran the whole CI** (~/docker I295): every `.md`-only PR waited on the full suite, the probe self-tests and a no-cache image build plus Trivy, and a branch push ran all of it a second time. Nothing checked that two roadmap items do not share an ID | 2 | 2 | **DONE 2026-11-22** — gate [#192](https://github.com/bpoulliot/xenotag/pull/192); docs-lane proof [#193](https://github.com/bpoulliot/xenotag/pull/193) | — |
 | I21 | **The Release workflow cannot push to `main`.** `release.yml` commits the VERSION bump and runs `git push origin main`; since the `main branch protection` ruleset lost its bypass actors (updated 2026-11-28, the ~/docker I226 decision: no bypass, merge only) GitHub refuses it (run `47747779630`, 2026-12-07: "Changes must be made through a pull request", "3 of 3 required status checks are expected"). Nothing is pushed or tagged, so it fails safe | 3 | 2 | **NEEDS DECISION**: how a release lands its VERSION bump. v1.14.0 used the recipe in *I21* below | — |
+| I22 | **CI and the image resolved their tools at run time** (~/docker I320): `pip install ruff black bandit pip-audit` and `pytest` with no version, actions on moving tags (Trivy on `master`), the base image on a tag, so an upstream release could turn `main` red, or change the shipped image, with nothing in the tree changed. Pinned: `uv.lock` + `uv sync --frozen` (CI and the Dockerfile), actions by commit, base image by digest, Trivy by release, uv by version + installer sha256; `bump-pins.yml` moves them monthly (and on a pip-audit finding) in one PR that merges itself on green | 3 | 2 | **DONE 2026-12-07** — the bump job waits on the repo secret `PIN_BUMP_TOKEN` (operator) | — |
 
 **I21 — FILED 2026-12-07 by overnight queue item 82 (found when the v1.14.0 Release run was refused). NEEDS DECISION.**
 - *What happens.* `release.yml` bumps `VERSION`, commits it, and runs `git push origin main`, then pushes the tag and
@@ -3962,6 +3963,35 @@ webhook resolves the wrong item.)*
   worked once and needs nothing new.
 - *Shares the cause:* happenhere: the same `release.yml` (`git push origin main` with `GH_PAT`) under a ruleset with no
   bypass actors (read 2026-12-07), so its next release is refused the same way. Recorded in ~/docker TODO I226.
+
+**I22 — DONE 2026-12-07 (queue item `~/docker` I320, xenotag).**
+- *What changed.* `requirements.txt` and `requirements-dev.txt` are gone: the runtime pins moved into
+  `pyproject.toml` `dependencies`, the test dependencies are its `dev` group and the CI tools its `lint` group
+  (ruff, black, bandit, pip-audit), and `uv.lock` resolves all of them. CI's `lint-and-security` runs
+  `uv sync --frozen --no-default-groups --group lint`, `tests` runs `uv sync --frozen`, `pip-audit` audits
+  `uv export --frozen`'s output, and the Dockerfile installs `uv sync --frozen --no-dev` into the image's own python.
+  uv is pinned by version and checked against its installer's sha256 (`scripts/install_uv.sh`). Every `uses:` is a
+  commit with its tag beside it, the runner is `ubuntu-26.04` (what `ubuntu-latest` was), the base image is
+  `python@sha256:...` (its tag in a comment) and Trivy is a release (`version: v0.77.0`). The first pinned run installs
+  the same versions as the last unpinned one (the table is in the PR).
+- *The bump.* `scripts/bump_pins.py` (tests: `tests/test_bump_pins.py`) runs from `bump-pins.yml` daily: it settles an
+  open `bump/pins-*` PR, else bumps on the 1st of the month, on a dispatch, or when pip-audit finds a vulnerability. It
+  moves uv, Trivy, each action within its major, the python base digest and `uv.lock`, opens the dated PR and merges it
+  when `lint-and-security`, `tests` and `docker-build` and every other check are green on the head SHA; a red one waits
+  for the operator. Dispatch it with `dry_run` to see the diff without a PR. `tests/test_ci_pins.py` fails a PR that adds
+  a floating `uses:`, a `pip install`, an unfrozen `uv sync`, a `-latest` runner or an unpinned `FROM`.
+- *Needs the operator:* a repo Actions secret `PIN_BUMP_TOKEN` (a PAT that can push a branch and workflow files, open
+  and merge PRs: fine-grained, this repository, Contents, Pull requests and Workflows read/write). Without it a due
+  bump prints its plan and the run is red. `GH_PAT` (used by `release.yml`) is the only token secret today; its scopes
+  were not read.
+- *Not pinned, on purpose.* The Trivy vulnerability DB and the Debian packages of the Dockerfile's `apt-get upgrade`
+  layer (I17: they must follow upstream fixes), and the 3.12.x patch release `setup-python` resolves. Nothing measured
+  is bumped: no output of this repo depends on a tool version, except the byte-compared README examples and brand assets,
+  which depend on Pillow, locked and moved only by a bump PR whose CI checks them.
+- *Dependabot.* `.github/dependabot.yml` is removed (one bump mechanism, not two: its `pip` ecosystem read the deleted
+  requirements files, and its action PRs would fight the commit pins). Its open PRs #187-#191 target the deleted files.
+  Security alerts are a repository setting and are unaffected.
+- *Shares the cause:* the other repos in ~/docker I320's inventory (each CI resolves its tools at run time).
 
 **I15 — FILED 2026-10-10 from ~/docker I59 (operator, 2026-10-09: "decision 4 — measure first"). NEEDS
 DECISION.** Measured, nothing pushed (evidence and instruments in

@@ -1,3 +1,49 @@
+[project]
+name = "xenotag"
+# Not the release version (that is the VERSION file); this table exists so uv can lock.
+version = "0.0.0"
+requires-python = ">=3.12"
+# Runtime dependencies: what the image installs (Dockerfile: `uv sync --frozen --no-dev`).
+# Pinned exactly; uv.lock holds the transitive set and the file hashes. They moved here
+# from requirements.txt (roadmap I22).
+dependencies = [
+    "fastapi==0.162.0",
+    "starlette==1.10.0",
+    "uvicorn[standard]==0.54.0",
+    "pydantic==2.14.1",
+    "PyYAML==6.0.3",
+    "httpx==0.28.1",
+    "SQLAlchemy==2.1.4",
+    "alembic==1.20.1",
+    "APScheduler==3.11.3",
+    "Pillow==13.0.0",
+    "Jinja2==3.1.6",
+    "python-multipart==0.0.32",
+    "anyio==4.15.1",
+    "bcrypt==5.0.0",
+    "slowapi==0.1.10",
+    "prometheus_client==0.26.0",
+]
+
+[dependency-groups]
+# CI's test job (`uv sync --frozen`, the default group).
+dev = [
+    "pytest",
+    "httpx2==2.13.1",
+]
+# CI's lint-and-security job (`uv sync --frozen --no-default-groups --group lint`).
+lint = [
+    "ruff",
+    "black",
+    "bandit[toml]",
+    "pip-audit",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev"]
+required-version = ">=0.13.13"
+
 [tool.ruff]
 line-length = 120
 target-version = "py312"
