@@ -65,6 +65,8 @@ is recorded as an *OPERATOR DECISION 2026-09-26* line under the item's sweep not
 | B31 | **A quarter of the media browser's rows are named `Season 01`.** The Item column shows the file's parent folder (`loadMedia()`), and for an episode that is its season folder. **2,469 of production's 9,463 rows** read `Season NN` or `Specials`; the series name is only in the hover title, which a touch screen cannot show. | 2 | 1 | **SHIPPED 2026-10-15** ([#170](https://github.com/bpoulliot/xenotag/pull/170)) · **RELEASED v1.13.0 (2026-10-15)** — see *B31* below | — |
 | B32 | **The tag reconciliation restores what a STALE row says, not what xenotag would write today.** B12(b) takes every row's `tags_applied` as the expected tags. A row goes stale in two ways. First, the scan cannot reach the item: its file fails to probe, so the row keeps an old scan's tags, spelled before B9 (`xt-DD+`, `xt-H.264`). Second, a write lands but is not recorded: B17 records nothing when a write times out. Measured on production at the v1.12.0 deploy: **all 6 candidates of the first scheduled pass are stale rows.** For 2 series, Jellyfin carries the correct `xt-1080p` while their rows still say `720p` (pre-B13), so the pass would ADD `xt-720p` beside it. The other 4 rows date from June to August, their files fail to probe, and the pass would write 6 tags each, 3 of them items with retired pre-B9 spellings. | 2 | 2 | **SHIPPED 2026-10-15 ([#169](https://github.com/bpoulliot/xenotag/pull/169)) · RELEASED v1.13.0 (2026-10-15); clean-up applied 2026-10-15** — (a) + (c) as decided; `python -m app.reconcile_cleanup` removed `xt-720p` from 2 series and a retired spelling from 2. One Piece's row still lists `xt-720p`: its write timed out and landed late, unrecorded (**B33**); harmless under (c). See *B32* below | — |
 | B33 | **The B32 clean-up tool dies on a Jellyfin write timeout, and a write that lands late is never recorded.** `apply()` in `app/reconcile_cleanup.py` calls `set_managed_tags()` with no handler. In the v1.13.0 release's clean-up, One Piece's `POST /Items/{id}` hit httpx's 30 s `ReadTimeout`: the run exited 1 with a traceback, and the items after it in that run were not attempted. The write landed about 2.5 minutes later, but nothing recorded it, so One Piece's `tags_applied` still lists `xt-720p`. | 1 | 1 | **SHIPPED 2026-11-08 ([#186](https://github.com/bpoulliot/xenotag/pull/186)) · RELEASED v1.13.1 (2026-11-26)** — `apply()` catches `httpx.TimeoutException` around the write, records nothing for that item (B17's rule), attempts no later item, and stops with a message naming the item that says the write may still land and that a dry run after a minute shows whether it did; `main()` exits 1 with no traceback. Items written before the timeout stay recorded. See *B33* below | — |
+| B35 | **Pills are cut off at the poster's edge in Jellyfin's cards.** Operator report 2026-12-06 ("writing its tags off of the posters"). No image FILE has a pill across its edge (0 of 8,938, measured). jellyfin-web shows any poster within 20% of 2:3 as a centred 2:3 crop, and xenotag places pills 1.2% of the width from the FILE's edge, so on a poster that is not exactly 2:3 the crop eats the margin: on production **180 posters lose pill fill** at the card edge, 2,405 more have the pill on the edge (its halo cut), 193 lose part of the margin. Not a regression (see below) | 4 | 2 | **NEEDS DECISION**: which fix — every option changes what 2,778 posters show; (a′) recommended | — |
+| B36 | **A badged poster with no `.orig` becomes its own "original".** `apply_overlay()` backs up the poster only when no `.orig` exists, so if the backup is lost, the next render copies the BADGED poster to `.orig` and paints over it: the old pills stay under the new ones for good. On production 4 badged posters have no `.orig` (all last painted 2026-10-10). The B34 release's full re-tag will repaint them, and its rating text change would leave the old rating pill showing under the new one | 3 | 2 | **NEEDS DECISION**: how to tell a badged file from a clean one (a marker xenotag writes into the JPEG, or a hash of the poster it wrote kept in `state.db`, which is a schema change), and what to do on finding one (skip and warn, or ask Jellyfin for a fresh image) | — |
 
 **Build order and release gate, recorded 2026-10-05.** The READY items with no open NEEDS DECISION
 sequence as B22, B18, B15, B14, B8, I11, P4a; B17 (relabelled READY below) builds after B18, since
@@ -911,6 +913,91 @@ Relabelled READY.** (b) is not taken; with (a) the retired spellings are never r
 - *Impact.* None today: the clean-up is done, and the stale row is a `partial` that B32 (c) leaves alone.
 - *Shares the cause:* none outside xenotag. Inside it, any client that writes a large series to Jellyfin
   under load: B17 handles it on the scan path; this tool did not.
+
+**B35 — FILED 2026-12-06 by overnight queue item 80 (measured on production, read-only). NEEDS DECISION.**
+- *The report.* Operator, 2026-12-06: "xenotag has been writing its tags off of the posters recently",
+  confirmed interactively as pills crossing the edge (not missing badges, not wrong values). P7's census
+  (`scripts/measure_pill_containment.py`) reports 0 crossings because it checks the canvas, and the canvas
+  is contained. What crosses is the card.
+- *The files are contained: 0 of 8,938.* `scripts/measure_card_crop.py --files` over every
+  `media_state.image_path` in a copy of prod `state.db`: each live poster is diffed against its `.orig`
+  (padded as `apply_overlay()` pads); changed pixels within 18 per channel of a prod pill fill are opened
+  3×3 and counted in the edge band (half the margin). Result: 8,921 clean, 4 with no pill, 13 flagged, and
+  all 13 checked by eye are pills inside the margin (one row of JPEG speckle at 500–680 px, or art on 3
+  posters that have no `.orig` to diff against). The self-test plants a pill across the bottom and the right
+  edge, clean pills, fill-coloured art in the base and an unchanged poster, and reads each the right way.
+- *What the viewer sees.* jellyfin-web's `cardBuilder` sets `coverImage = |aspect − 2/3| / (2/3) ≤ 0.2` for a
+  portrait card, and `.coveredImage{background-size:cover;background-position:50%}`. So a poster with an
+  aspect from 0.533 to 0.8 is shown as a centred 2:3 crop. That chunk is byte-identical in the 12.2 and 12.4
+  images, so the Jellyfin upgrade did not change it. The server does not crop: `fillWidth=297&fillHeight=446`
+  on a 1054×1502 poster returns 313×446, and the browser crops it.
+- *Why the crop reaches the pills.* `_compute_layout_params()`'s margin is `12 × width / 1000`, 1.2% of the
+  width, unchanged since v1.0.0. `normalize_portrait` pads only above `2/3 + 0.05` (0.7167), and never pads a
+  poster narrower than 2:3. A 0.70 poster loses 2.5% of its width per side, a 0.68 one 1.0%, and a 0.594 one
+  7.5% of its height top and bottom.
+- *Census, `--cards` (geometry: file size and margin), 8,938 posters:*
+
+  | Class | Posters | Wider than 2:3 | Narrower than 2:3 |
+  |---|---:|---:|---:|
+  | `fill_cut`: crop wider than the margin, pill fill cut off | **180** | 167 | 13 |
+  | `glow_cut`: pill on the card's edge, its halo cut | 2,405 | 2,395 (2,357 are 680×1000, TVDB's size) | 10 |
+  | `margin_eaten`: part of the margin cropped | 193 | 162 | 31 |
+  | `ok` (exact 2:3) / not covered | 6,156 / 4 | | |
+
+  The 180 by aspect: 157 from 0.695 to 0.716 (35 are 1000×1426), 10 from 0.667 to 0.695, and 13 under 2:3 (as low
+  as 0.551). On a narrow poster the crop can hide a whole tag row: a 932×1568 poster's subtitle row sits below the
+  card. 15 of the 180 were last painted after 2026-11-26.
+- *The candidate causes, each counted.*
+  - Non-2:3 poster with normalize bypassed: **this is the cause**. All 180 are rendered with `normalize_portrait`
+    on, at an aspect inside its 0.05 tolerance or below 2:3.
+  - Re-badge over a badged image: **0**. 8,934 of 8,938 have a `.orig`, all 58 that differ in size from it are the
+    2:3 padding, and none has a `.orig` newer than the poster. The 4 without a `.orig` were last painted
+    2026-10-10, and by eye each shows one stack of pills.
+  - Rating corner against the tag stack (B10): **0** in the files.
+  - A size or aspect outside the census grid: **none**. P7's grid has 27:40 (0.675), but it measures against the
+    canvas. What is missing is the card check, not an aspect.
+  - Render changes since v1.11.0: **none**. `app/overlay.py` and `app/pipeline.py` changed only for P6 (off in
+    prod) and B12/B32 (not the render path). The v1.13.1 release's parity run was 50/50 byte-identical with
+    1.13.0. Neither xenotag nor jellyfin-web explains "recently". It may have just been noticed, or a client
+    other than jellyfin-web may be involved (Roku, Android TV: not measured).
+- *Options. Each one changes what posters show, so it needs a decision.* Measured with `--inset-cost` on all 2,778
+  posters that are not exactly 2:3 (33 hide a badge today):
+  - **(a′) recommended.** Lay out on the centred 2:3 region the card shows (only when the poster is within
+    jellyfin-web's 20%), then paste it onto the file. **0 more items hide a badge.** In the card, pills are the same
+    size as on every 2:3 poster. In the file they are up to 7.5% smaller (at 0.7167), and 2% smaller at 680×1000.
+  - (a) Inset only, keeping today's pill size. **14 items hide one more token**, and each of those was already partly
+    cut by the crop.
+  - (b) Pad every non-2:3 poster to exactly 2:3: tolerance 0.05 → 0, plus a new side pad for narrow posters. This
+    changes the ART of 2,778 posters (a blurred strip), and the card then shows the whole file.
+  - (c) A bigger margin everywhere. This moves the pills on every poster, and it needs 3.5% per side to clear a
+    0.7167 crop.
+- *Repainting once a fix is released (a separate item).* The 2,778 posters that are not exactly 2:3 change
+  (180 + 2,405 + 193). The existing mechanism is a full scan: `POST /scan/full`, or the first scan after a
+  `_tag_config_hash()` change. It repaints EVERY poster from its `.orig` (about 94 min). An incremental scan never
+  revisits an unchanged file. The B34 release (queue 82) forces one full re-tag, so a B35 fix that lands after
+  it needs another full scan.
+- *For the build:* `measure_pill_containment.py` gains a card check (each pill inside the centred 2:3 crop whenever
+  the card covers it) and the aspects 0.68, 0.70, 0.7167 and 0.594 in its grid. A test at 1000×1426 and 932×1568
+  with prod's settings must fail on `main`.
+- *Probe:* `scripts/measure_card_crop.py`. `--self-test` checks both directions. `--cards` needs a `state.db` copy.
+  `--files` needs numpy (not in the image, so it runs on the host). `--inset-cost` runs in a throwaway container of the
+  prod image with the repo on `PYTHONPATH` and `--network none`. The run's JSON holds file paths, and its 10
+  file | card | corner crops show titles, so both stay in the run directory and out of git.
+
+**B36 — FILED 2026-12-06 by overnight queue item 80 (found while counting B35's re-badge candidate). NEEDS DECISION.**
+- *The rule today.* `apply_overlay()` copies the poster to `<name>.orig` only when no `.orig` exists, then always
+  renders from `.orig`. If the `.orig` is deleted while the poster still carries pills, the next render backs up
+  the badged poster and draws on top of it. The old pills become part of the "original" for good.
+- *Production, 2026-12-06:* 4 of 8,938 painted posters have no `.orig`. All four were last painted 2026-10-10, and by
+  eye each carries one stack of pills (the B35 run's `look/no-orig.png`). Nothing shows why their backups went.
+  Another 5 index rows name a poster file that no longer exists.
+- *Why now.* The B34 release (queue 82) forces a full re-tag that repaints every poster. On these 4, its new rating
+  text would be drawn over the old rating pill. The operator can avoid that before the release by having Jellyfin
+  fetch fresh images for those 4 items. The ids are in the B35 run's `inventory.json` (`orig_size` null), not here.
+- *Options:* (1) xenotag marks what it writes (a JPEG comment or EXIF field) and refuses to back up a marked file,
+  logging a WARNING; (2) it keeps a hash of the poster it wrote in `state.db` (a schema change, so an Alembic
+  revision, I3); (3) on finding a marked file with no `.orig`, it asks Jellyfin to refresh the image instead of
+  painting. Shares the cause: none — xenotag-only.
 
 **B22 — SHIPPED 2026-10-06 ([#113](https://github.com/bpoulliot/xenotag/pull/113)); released in v1.11.0 (2026-10-07).**
 `_run_scan_recorded()`'s `except` now calls `progress.finish(error=str(exc))` and then records the
