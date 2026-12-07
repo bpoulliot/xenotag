@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import filecmp
 import io
 import logging
+import os
 import re
 import shutil
 import string
@@ -793,6 +795,33 @@ def apply_overlay(
         composited.save(str(image_path))
 
     log.info("Overlay applied: %s", image_path)
+    return image_path
+
+
+def restore_original(item_folder: Path, cfg: ImageConfig) -> Path | None:
+    """Put the clean ``.orig`` back over a painted poster; None when there is nothing to do.
+
+    For an item that now has no badge at all (roadmap B34: its only badge was a
+    rating that no longer resolves): without this its old painted poster stays.
+    Nothing is done unless a backup exists and the poster differs from it, so a
+    poster that is already clean is never rewritten (and Jellyfin never refreshed)
+    on every scan. The backup is kept.
+    """
+    image_path = _find_image(item_folder, cfg.targets)
+    if image_path is None:
+        return None
+    backup = _backup_path(image_path, cfg.backup_suffix)
+    if not backup.is_file() or filecmp.cmp(backup, image_path, shallow=False):
+        return None
+    tmp = image_path.with_name(image_path.name + ".restore")
+    try:
+        shutil.copy2(backup, tmp)
+        os.replace(tmp, image_path)
+    except OSError as exc:
+        log.warning("Cannot restore %s from its backup: %s", image_path, exc)
+        tmp.unlink(missing_ok=True)
+        return None
+    log.info("Original restored (nothing to badge): %s", image_path)
     return image_path
 
 

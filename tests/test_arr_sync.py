@@ -242,16 +242,16 @@ def test_default_tag_config_hash_changes_only_by_design():
     language table, U5's `xt-interlaced` and B13's resolution rule change it for everyone.
 
     Before B9 the defaults hashed to 3163f57ce472c152, before B7 to 09d02a2ffe47df66,
-    before U5 to d0c577fe5620e689, before B13 to ed8a1890a06dc045. The vocabulary and
-    resolution-rule terms move every install once per bump, on purpose: every library
-    holds the old spellings and classes, and U5's tag and B13's classes need the
+    before U5 to d0c577fe5620e689, before B13 to ed8a1890a06dc045, before B34 to
+    7a0b22544d89aff4. The vocabulary, resolution-rule and rating-rule terms move every
+    install once per bump, on purpose: every library holds the old spellings and classes, and U5's tag and B13's classes need the
     re-probe only a full scan does.
     """
-    old = ("3163f57ce472c152", "09d02a2ffe47df66", "d0c577fe5620e689", "ed8a1890a06dc045")
-    assert pipeline._tag_config_hash(AppConfig()) == "7a0b22544d89aff4"
+    old = ("3163f57ce472c152", "09d02a2ffe47df66", "d0c577fe5620e689", "ed8a1890a06dc045", "7a0b22544d89aff4")
+    assert pipeline._tag_config_hash(AppConfig()) == "14a89cb3482ff03f"
     assert pipeline._tag_config_hash(AppConfig()) not in old
-    assert pipeline._tag_config_hash(cfg("live")) != "7a0b22544d89aff4"
-    assert pipeline._tag_config_hash(cfg("dry_run", cert_fallback=True)) != "7a0b22544d89aff4"
+    assert pipeline._tag_config_hash(cfg("live")) != "14a89cb3482ff03f"
+    assert pipeline._tag_config_hash(cfg("dry_run", cert_fallback=True)) != "14a89cb3482ff03f"
 
 
 # ── trap 1: an *arr id is per instance ──────────────────────────────────────
