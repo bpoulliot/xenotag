@@ -67,7 +67,7 @@ is recorded as an *OPERATOR DECISION 2026-09-26* line under the item's sweep not
 | B33 | **The B32 clean-up tool dies on a Jellyfin write timeout, and a write that lands late is never recorded.** `apply()` in `app/reconcile_cleanup.py` calls `set_managed_tags()` with no handler. In the v1.13.0 release's clean-up, One Piece's `POST /Items/{id}` hit httpx's 30 s `ReadTimeout`: the run exited 1 with a traceback, and the items after it in that run were not attempted. The write landed about 2.5 minutes later, but nothing recorded it, so One Piece's `tags_applied` still lists `xt-720p`. | 1 | 1 | **SHIPPED 2026-11-08 ([#186](https://github.com/bpoulliot/xenotag/pull/186)) · RELEASED v1.13.1 (2026-11-26)** — `apply()` catches `httpx.TimeoutException` around the write, records nothing for that item (B17's rule), attempts no later item, and stops with a message naming the item that says the write may still land and that a dry run after a minute shows whether it did; `main()` exits 1 with no traceback. Items written before the timeout stay recorded. See *B33* below | — |
 | B34 | **The content rating xenotag shows and tags is whatever country's certificate Jellyfin holds, and every value gets a "Rated " prefix.** Measured 2026-12-06 on production: 369 items carry a non-US certificate (`MA15+`, `M`, `-16`, `NC16`, `16+`, `12+`, `B-15`, `TP`, …), almost all anime and general TV, and the poster reads "Rated 16" or "Rated M"; 590 carry a not-rated value (`NR`, `Not Rated`, `Unrated`, `Approved`) and read "Rated Not Rated". Badge (`pipeline._make_badge_groups`) and tag (`tagger._rating_tag`) both took `OfficialRating` verbatim. | 4 | 3 | **FIXED 2026-12-06 ([#198](https://github.com/bpoulliot/xenotag/pull/198)) · RELEASED v1.14.0 (2026-12-07), TMDB key wired in production; the full re-tag runs with the first scheduled scan after the deploy (2026-12-07 10:00Z). See *Release v1.14.0*** — `app/ratings.py`: one `normalise_rating(raw, arr_cert, tmdb)` returns `(badge_text, tag_value)` or None for badge and tag; a US certificate passes through, the not-rated family becomes `Not Rated` with no prefix, anything else is replaced by the item's US certificate (the matched *arr's, then TMDB's when `tmdb.api_key_file` is set) or gets no badge and no tag. Poster restored from `.orig` when an item has nothing left to paint. Measured: 0 resolved by the *arr, 152 by TMDB, 217 left with no rating | — |
 | B35 | **Pills are cut off at the poster's edge in Jellyfin's cards.** Operator report 2026-12-06 ("writing its tags off of the posters"). No image FILE has a pill across its edge (0 of 8,938, measured). jellyfin-web shows any poster within 20% of 2:3 as a centred 2:3 crop, and xenotag places pills 1.2% of the width from the FILE's edge, so on a poster that is not exactly 2:3 the crop eats the margin: on production **180 posters lose pill fill** at the card edge, 2,405 more have the pill on the edge (its halo cut), 193 lose part of the margin. Not a regression (see below) | 4 | 2 | **NEEDS DECISION**: which fix — every option changes what 2,778 posters show; (a′) recommended | — |
-| B36 | **A badged poster with no `.orig` becomes its own "original".** `apply_overlay()` backs up the poster only when no `.orig` exists, so if the backup is lost, the next render copies the BADGED poster to `.orig` and paints over it: the old pills stay under the new ones for good. On production 4 badged posters have no `.orig` (all last painted 2026-10-10). The B34 release's full re-tag repaints them; all 4 keep their rating text, so it draws the same pills over the old ones (measured: only the halo is drawn twice) | 3 | 2 | **NEEDS DECISION**: how to tell a badged file from a clean one (a marker xenotag writes into the JPEG, or a hash of the poster it wrote kept in `state.db`, which is a schema change), and what to do on finding one (skip and warn, or ask Jellyfin for a fresh image) | — |
+| B36 | **A badged poster with no `.orig` becomes its own "original".** `apply_overlay()` backs up the poster only when no `.orig` exists, so if the backup is lost, the next render copies the BADGED poster to `.orig` and paints over it: the old pills stay under the new ones for good. On production 4 badged posters have no `.orig` (all last painted 2026-10-10). The B34 release's full re-tag repaints them; all 4 keep their rating text, so it draws the same pills over the old ones (measured: only the halo is drawn twice) | 3 | 2 | **SHIPPED 2026-12-07** (PR pending) · NOT RELEASED — **OPERATOR DECISION 2026-12-07: option (1)**, marker + refuse. Every painted poster carries a JPEG COM marker; a marked poster with no `.orig`, or a marked `.orig`, is not painted (WARNING). The scale was 153, not 4: 150 `.orig` files were themselves badged. All but one repaired on production 2026-12-07 — see *B36* below | — |
 
 **Build order and release gate, recorded 2026-10-05.** The READY items with no open NEEDS DECISION
 sequence as B22, B18, B15, B14, B8, I11, P4a; B17 (relabelled READY below) builds after B18, since
@@ -1093,6 +1093,32 @@ Relabelled READY.** (b) is not taken; with (a) the retired spellings are never r
   logging a WARNING; (2) it keeps a hash of the poster it wrote in `state.db` (a schema change, so an Alembic
   revision, I3); (3) on finding a marked file with no `.orig`, it asks Jellyfin to refresh the image instead of
   painting. Shares the cause: none — xenotag-only.
+- *Operator report, 2026-12-07:* Walk Hard showed AV1/Opus/PGS pills over H.265/AAC/SRT ones. Its `.orig`
+  EXISTS and is itself badged, a case the 4-poster count above could not see (it only counted missing backups).
+- *Census, 2026-12-07* (`scripts/measure_badged_backups.py`, new; pill fills in the corner bands, 2 of 4 fills
+  over 1 %): **153 of 8,971** flagged, 150 badged `.orig` plus 3 badged posters with no `.orig`. A contact
+  sheet of all 153 by eye: every one badged. 127 of the 150 backups carry mtime 2026-10-10 (`copy2` keeps the
+  poster's mtime, so that is when the poster was PAINTED, not when the backup was taken). xenotag never deletes
+  a `.orig`; what removed the old backups is still unknown. Known false positive: *The Witches* (2020), whose purple
+  art matches the audio and rating fills. Requiring the video fill as well would also drop *Machete*, a true hit,
+  so the rule stays.
+- *Repair, 2026-12-07 (operator-approved: "find exact art").* For each, the same art clean was found among the
+  \*arr MediaCover poster and every TMDB poster of the folder's id, scored on rows 10–78 % (clear of the pills):
+  **152 matched** (88 from \*arr, 64 from TMDB at original size; worst mean diff 1.9 of 255; 150 at the old size),
+  put in place as `.orig`; the old `.orig` and poster were copied to the run dir first. 149 re-rendered through
+  the Jellyfin webhook. The census afterwards: 2 (Witches, false positive; *Muppet Treasure Island*, no clean
+  copy of its art anywhere, left for the operator).
+- *Found on the way:* the 3 no-`.orig` items (Nobody 2, Five Nights at Freddy's 2, Superman 2025) were not
+  re-rendered: **Jellyfin still points them at files that upgrades replaced** (new files dated 2026-11-22/28; the
+  weekly library scan of 2026-12-06 did not pick them up; an item refresh does not re-resolve). 8 movie items
+  in all have a missing file (4 scopuli/HD, 4 xtor). Their clean `.orig` is in place for when Jellyfin catches up.
+- *Fix.* `overlay.PAINTED_MARKER` (`xenotag:painted`) is written as a JPEG COM segment (a PNG text chunk on the
+  PNG fallback); pixels unchanged. `apply_overlay()` refuses a marked poster with no backup and a marked backup;
+  `restore_original()` refuses a marked backup. Posters painted before the release carry no marker until their
+  next render, so the probe stays the instrument for older files. `tests/test_painted_marker.py` (8; 6 fail
+  without the fix); the probe's `--self-test` runs in CI. No tag-hash change, so no re-tag.
+- *Run dir:* `~/docker/overnight/projects/xenotag/runs/b36-20261207/` (census before/after, `art.json`,
+  `applied.json`, `before/` copies, the TMDB candidates).
 
 **B22 — SHIPPED 2026-10-06 ([#113](https://github.com/bpoulliot/xenotag/pull/113)); released in v1.11.0 (2026-10-07).**
 `_run_scan_recorded()`'s `except` now calls `progress.finish(error=str(exc))` and then records the
