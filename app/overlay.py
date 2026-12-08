@@ -262,6 +262,29 @@ def _backup_path(image_path: Path, suffix: str) -> Path:
     return image_path.with_name(image_path.name + suffix)
 
 
+# Roadmap B36: every poster xenotag paints carries this JPEG comment (COM
+# segment), so a painted file is never mistaken for an original. Pixels are
+# untouched. Posters painted before the marker existed carry none:
+# scripts/measure_badged_backups.py finds those by their pill fills.
+PAINTED_MARKER = b"xenotag:painted"
+
+
+def is_painted(path: Path) -> bool:
+    """True when ``path`` is an image xenotag painted (it carries PAINTED_MARKER).
+
+    Reads the header only. An unreadable file is not called painted: the
+    caller's own open reports it.
+    """
+    try:
+        with Image.open(path) as im:
+            comment = im.info.get("comment") or b""
+            if isinstance(comment, str):  # a PNG text chunk reads back as str
+                comment = comment.encode()
+            return PAINTED_MARKER in comment
+    except Exception:
+        return False
+
+
 def _compute_layout_params(img_w: int, cfg: ImageConfig) -> dict:
     scale = img_w / _REFERENCE_WIDTH
     base_px = _BADGE_SIZE_PX.get(cfg.badge_size, _BADGE_SIZE_PX["tv"])
@@ -769,8 +792,26 @@ def apply_overlay(
 
     backup = _backup_path(image_path, cfg.backup_suffix)
     if not backup.exists():
+        if is_painted(image_path):
+            # B36: copying it would make the painted poster its own "original", and
+            # every later render would draw new pills over the old ones for good.
+            log.warning(
+                "Not painting %s: it is already painted and its backup %s is missing; "
+                "put a clean poster back (e.g. have Jellyfin fetch the image) (roadmap B36)",
+                image_path,
+                backup.name,
+            )
+            return None
         shutil.copy2(image_path, backup)
         log.debug("Backed up original: %s", backup)
+    elif is_painted(backup):
+        log.warning(
+            "Not painting %s: its backup %s is itself a painted poster; "
+            "put a clean poster back as the backup (roadmap B36)",
+            image_path,
+            backup.name,
+        )
+        return None
 
     try:
         base = Image.open(backup).convert("RGBA")
@@ -790,9 +831,16 @@ def apply_overlay(
     composited = render_badge_groups(base, groups, rating_group, cfg).convert("RGB")
 
     try:
-        composited.save(str(image_path), format="JPEG", quality=92)
+        composited.save(str(image_path), format="JPEG", quality=92, comment=PAINTED_MARKER)
     except Exception:
-        composited.save(str(image_path))
+        if image_path.suffix.lower() == ".png":
+            from PIL.PngImagePlugin import PngInfo
+
+            meta = PngInfo()
+            meta.add_text("comment", PAINTED_MARKER.decode())
+            composited.save(str(image_path), pnginfo=meta)
+        else:
+            composited.save(str(image_path))
 
     log.info("Overlay applied: %s", image_path)
     return image_path
@@ -812,6 +860,9 @@ def restore_original(item_folder: Path, cfg: ImageConfig) -> Path | None:
         return None
     backup = _backup_path(image_path, cfg.backup_suffix)
     if not backup.is_file() or filecmp.cmp(backup, image_path, shallow=False):
+        return None
+    if is_painted(backup):
+        log.warning("Not restoring %s: its backup %s is itself a painted poster (roadmap B36)", image_path, backup.name)
         return None
     tmp = image_path.with_name(image_path.name + ".restore")
     try:

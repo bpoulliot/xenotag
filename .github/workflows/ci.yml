@@ -170,6 +170,11 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
         run: python scripts/measure_resolution_thresholds.py --self-test
 
+      # B36: paints a poster with the real apply_overlay() and must flag it, not its backup.
+      - name: Badged backup probe self-test
+        if: needs.changes.outputs.docs_only != 'true'
+        run: python scripts/measure_badged_backups.py --self-test
+
       # U13: stdlib only (the render half imports the app lazily and is not run here).
       - name: Episode thumbnail probe self-test
         if: needs.changes.outputs.docs_only != 'true'
