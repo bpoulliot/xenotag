@@ -16,13 +16,17 @@ Roadmap B35. Two questions, two instruments, both read-only:
     ``.coveredImage{background-size:cover; background-position:50%}``) shows any
     poster within 20% of 2:3 as a centred 2:3 crop. Pills sit ``margin`` px from the
     file's edge, so a crop wider than the margin cuts them. Geometry only: the file
-    size and ``overlay._compute_layout_params()``'s margin.
+    size and ``overlay._compute_layout_params()``'s margin. That is the layout every
+    poster had before the B35 fix, which lays out inside the crop: run on a library
+    repainted since, this counts the posters the fix moved, not posters still cut.
 
 ``--inset-cost`` -- for the posters ``--cards`` flags, how many would hide one more
     badge if the layout were laid out on the visible 2:3 region instead of the file
     (option a') or only inset into it, pill size unchanged (option a). Needs the app:
     run it in a throwaway container of the production image with the repo on
-    PYTHONPATH (it imports ``measure_pill_containment``).
+    PYTHONPATH (it imports ``measure_pill_containment``). It compares against the
+    renderer it imports, so it needs one from before the B35 fix (v1.14.0 or older);
+    on a fixed one "now" already is a'.
 
 ``--self-test`` -- plants a crossing and a clean poster for ``--files`` and a cut and
     an uncut card for ``--cards``, and hard-fails unless each is read both ways.
