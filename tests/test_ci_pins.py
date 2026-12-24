@@ -109,3 +109,23 @@ def test_the_workflows_lock_group_names_exist():
     for name, text in workflows().items():
         for group in re.findall(r"--group (\S+)", text):
             assert group in groups, f"{name}: --group {group}"
+
+
+def test_ci_and_the_bump_job_ignore_the_same_advisories():
+    in_ci = re.findall(r"--ignore-vuln[ =](\S+)", "\n".join(workflows().values()))
+    assert sorted(in_ci) == sorted(bump_pins.IGNORED_VULNS)
+
+
+def test_an_ignored_advisory_ends_when_its_package_moves():
+    """Roadmap I23: a newer release may carry the fix, so drop the ignore (or re-accept it) then."""
+    locked = {p["name"]: p["version"] for p in tomllib.loads((ROOT / "uv.lock").read_text())["package"]}
+    for vuln, (package, version) in bump_pins.IGNORED_VULNS.items():
+        assert locked[package] == version, f"{package} moved to {locked[package]}: remove {vuln} if it is fixed"
+
+
+def test_nothing_here_uses_the_code_the_pillow_advisory_is_in():
+    me = Path(__file__).resolve()
+    for d in ("app", "scripts", "tests"):
+        for f in (ROOT / d).rglob("*.py"):
+            if f.resolve() != me and f.name != "bump_pins.py":
+                assert "ImageMath" not in f.read_text(), f
