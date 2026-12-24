@@ -4019,7 +4019,7 @@ webhook resolves the wrong item.)*
 | I20 | **A docs-only PR ran the whole CI** (~/docker I295): every `.md`-only PR waited on the full suite, the probe self-tests and a no-cache image build plus Trivy, and a branch push ran all of it a second time. Nothing checked that two roadmap items do not share an ID | 2 | 2 | **DONE 2026-11-22** — gate [#192](https://github.com/bpoulliot/xenotag/pull/192); docs-lane proof [#193](https://github.com/bpoulliot/xenotag/pull/193) | — |
 | I21 | **The Release workflow cannot push to `main`.** `release.yml` commits the VERSION bump and runs `git push origin main`; since the `main branch protection` ruleset lost its bypass actors (updated 2026-11-28, the ~/docker I226 decision: no bypass, merge only) GitHub refuses it (run `47747779630`, 2026-12-07: "Changes must be made through a pull request", "3 of 3 required status checks are expected"). Nothing is pushed or tagged, so it fails safe | 3 | 2 | **BLOCKED on I23** — decided 2026-12-23: (a); built in [#208](https://github.com/bpoulliot/xenotag/pull/208), not merged. Until then a release uses the recipe in *I21* below | — |
 | I22 | **CI and the image resolved their tools at run time** (~/docker I320): `pip install ruff black bandit pip-audit` and `pytest` with no version, actions on moving tags (Trivy on `master`), the base image on a tag, so an upstream release could turn `main` red, or change the shipped image, with nothing in the tree changed. Pinned: `uv.lock` + `uv sync --frozen` (CI and the Dockerfile), actions by commit, base image by digest, Trivy by release, uv by version + installer sha256; `bump-pins.yml` moves them monthly (and on a pip-audit finding) in one PR that merges itself on green | 3 | 2 | **DONE 2026-12-07** — the bump job waits on the repo secret `PIN_BUMP_TOKEN` (operator) | — |
-| I23 | **An advisory with no fixed release blocks every code PR.** `pip-audit` reports CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, published 2026-12-22, moderate) in Pillow 13.0.0, which is the newest release, so the required check `lint-and-security` fails on every PR that is not docs-only, the bump PR #205 included, and no version bump clears it | 4 | 1 | **NEEDS DECISION**: how CI treats an advisory with no fix; (a) recommended — see *I23* below | — |
+| I23 | **An advisory with no fixed release blocks every code PR.** `pip-audit` reports CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, published 2026-12-22, moderate) in Pillow 13.0.0, which is the newest release, so the required check `lint-and-security` fails on every PR that is not docs-only, the bump PR #205 included, and no version bump clears it | 4 | 1 | **DONE 2026-12-24** — **OPERATOR DECISION 2026-12-24: (a)**, this one advisory is ignored until Pillow moves; see *I23* below | — |
 
 **I21 — FILED 2026-12-07 by overnight queue item 82 (found when the v1.14.0 Release run was refused). BLOCKED on I23.**
 - **OPERATOR DECISION 2026-12-23 (interactive): (a)**, "Use the PR recipe": retire `release.yml` and document the
@@ -4044,7 +4044,11 @@ webhook resolves the wrong item.)*
 - *Shares the cause:* happenhere: the same `release.yml` (`git push origin main` with `GH_PAT`) under a ruleset with no
   bypass actors (read 2026-12-07), so its next release is refused the same way. Recorded in ~/docker TODO I226.
 
-**I23 — FILED 2026-12-23 by overnight queue item B35 (found when #206's `lint-and-security` went red). NEEDS DECISION.**
+**I23 — FILED 2026-12-23 by overnight queue item B35 (found when #206's `lint-and-security` went red). DONE 2026-12-24.**
+- *OPERATOR DECISION 2026-12-24 (interactive):* **(a)**, "ignore the advisory for now".
+- *Built.* `ci.yml` and `audit_finding()` skip GHSA-rr9w-vmjp-9cg9 and nothing else. `tests/test_ci_pins.py` fails when the
+  two lists differ, when `uv.lock` holds any Pillow but 13.0.0, or when `ImageMath` appears in `app/`, `scripts/` or `tests/`.
+  So the bump PR that brings the next Pillow goes red until someone removes the ignore or accepts it again.
 - *What happens.* `pip-audit` in `ci.yml` exits 1 on any known vulnerability, fixed or not. The advisory covers every
   Pillow up to 13.0.0 and lists no fixed version; PyPI's newest is 13.0.0 (both read 2026-12-23). #205
   (`bump/pins-20261222`) and #206 fail on it. `main`'s own last CI run predates the advisory. `docker-build` (Trivy)
