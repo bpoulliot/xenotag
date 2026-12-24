@@ -399,6 +399,12 @@ def sh(*cmd: str, cwd: Path | None = None, check: bool = True) -> subprocess.Com
     return subprocess.run(cmd, cwd=cwd or ROOT, check=check, text=True)  # noqa: S603
 
 
+# Advisories the audit skips, each with the locked version it was accepted for (roadmap I23).
+# CI's lint-and-security step carries the same ids; tests/test_ci_pins.py holds the two equal
+# and fails once uv.lock moves off that version, so an ignore cannot outlive its fix.
+IGNORED_VULNS = {"GHSA-rr9w-vmjp-9cg9": ("pillow", "13.0.0")}
+
+
 def audit_finding(root: Path) -> bool:
     """True when pip-audit finds a known vulnerability in what uv.lock pins.
 
@@ -409,7 +415,8 @@ def audit_finding(root: Path) -> bool:
         reqs = str(Path(d) / "audit-requirements.txt")
         sh("uv", "export", "--frozen", "--no-emit-project", "--no-hashes", "-o", reqs, cwd=root)
         found = sh(
-            "uv", "run", "--no-sync", "pip-audit", "--no-deps", "--disable-pip", "-r", reqs,
+            "uv", "run", "--no-sync", "pip-audit", "--no-deps", "--disable-pip",
+            *(a for v in IGNORED_VULNS for a in ("--ignore-vuln", v)), "-r", reqs,
             cwd=root, check=False,
         )  # fmt: skip
     return found.returncode != 0
