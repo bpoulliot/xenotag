@@ -145,7 +145,7 @@ def measure(args: argparse.Namespace) -> dict:
             rec["skip"] = "no poster on disk"
             records.append(rec)
             continue
-        with Image.open(_find_image(folder, cfg.image.targets)) as img:
+        with Image.open(_find_image(folder, cfg.image.poster_targets)) as img:
             rec["poster_px"] = list(img.size)
         rec["overlay_s"] = time_overlay(folder, _info_from_row(row), row.content_rating, cfg)
         rec["probe_s"], rec["probe_ok"] = time_probe(row.file_path)

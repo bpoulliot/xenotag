@@ -67,6 +67,7 @@ image:
     - poster.png
     - folder.jpg
     - folder.png
+    # - thumb                 # also paint the landscape image (landscape.jpg, ...); see README
   backup_suffix: ".orig"
   badge_position: bottom-left  # bottom-left | bottom-right | top-left | top-right
   rating_position: top-left   # content-rating corner; sharing badge_position's corner stacks them

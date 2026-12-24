@@ -191,8 +191,49 @@ def normalize_color(value: object) -> str | None:
     return "#{:02x}{:02x}{:02x}".format(*rgb)
 
 
+POSTER_FILENAMES = ("poster.jpg", "poster.png", "folder.jpg", "folder.png")
+
+# The two words image.targets takes besides poster filenames (roadmap U12).
+TARGET_POSTER = "poster"
+TARGET_THUMB = "thumb"
+
+
 class ImageConfig(BaseModel):
-    targets: list[str] = Field(default_factory=lambda: ["poster.jpg", "poster.png", "folder.jpg", "folder.png"])
+    # Which images are painted. Every entry but "thumb" is a poster filename to
+    # look for, in order; "poster" stands for the four default names. "thumb"
+    # opts in to the landscape image (roadmap U12). The default is still spelled
+    # as filenames, so a config.yml saved by this version keeps painting posters
+    # under an older one, which knows no words.
+    targets: list[str] = Field(default_factory=lambda: list(POSTER_FILENAMES))
+
+    @field_validator("targets")
+    @classmethod
+    def _check_targets(cls, v: list[str]) -> list[str]:
+        out = []
+        for entry in v:
+            word = entry.strip().lower()
+            if word in (TARGET_POSTER, TARGET_THUMB):
+                entry = word
+            elif "." not in entry:
+                log.warning("image.targets: %r is neither poster, thumb nor a filename; it will match nothing", entry)
+            out.append(entry)
+        return out
+
+    @property
+    def poster_targets(self) -> list[str]:
+        """The poster filenames to look for, in order."""
+        names: list[str] = []
+        for entry in self.targets:
+            if entry == TARGET_POSTER:
+                names.extend(POSTER_FILENAMES)
+            elif entry != TARGET_THUMB:
+                names.append(entry)
+        return names
+
+    @property
+    def paints_thumb(self) -> bool:
+        return TARGET_THUMB in self.targets
+
     backup_suffix: str = ".orig"
     badge_position: str = "bottom-left"
     # Corner for the content-rating badge, independent of badge_position

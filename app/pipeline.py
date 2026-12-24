@@ -22,7 +22,14 @@ from .clients.readonly import ReadOnlyTransport
 from .clients.sonarr import SonarrClient
 from .config import AppConfig
 from .deleted_items import run_deleted_items
-from .overlay import BadgeGroup, apply_overlay, order_pills_by_language, restore_original
+from .overlay import (
+    BadgeGroup,
+    apply_landscape_overlay,
+    apply_overlay,
+    order_pills_by_language,
+    restore_landscape,
+    restore_original,
+)
 from .ratings import RATING_RULE_VERSION, RatingResolver, rating_badge_text
 from .scanner import RESOLUTION_RULE_VERSION, AudioTrack, MediaInfo, SubTrack, probe_file
 from .state import (
@@ -555,11 +562,19 @@ def _process_one_item(
         else:
             # Nothing to paint: an old painted poster must not outlive its badges (B34).
             modified_path = restore_original(item_folder, cfg.image)
-        if modified_path:
-            image_modified = True
-            jf.refresh_item(item_id)
     except Exception as exc:
         log.warning("Overlay error for %s: %s", name, exc)
+    landscape_path = None
+    try:
+        landscape_path = _update_landscape(item, item_folder, item_root, groups, rating_group, cfg)
+    except Exception as exc:
+        log.warning("Landscape overlay error for %s: %s", name, exc)
+    if modified_path or landscape_path:
+        image_modified = True
+        try:
+            jf.refresh_item(item_id)
+        except Exception as exc:
+            log.warning("Jellyfin refresh error for %s: %s", name, exc)
 
     if not wrote:
         return image_modified
@@ -591,6 +606,30 @@ def _process_one_item(
     else:
         pending.append(record)
     return image_modified
+
+
+def _update_landscape(
+    item: dict,
+    item_folder: Path,
+    item_root: str,
+    groups: list[BadgeGroup],
+    rating_group: BadgeGroup | None,
+    cfg: AppConfig,
+) -> Path | None:
+    """Paint, or put back, the item's landscape image (roadmap U12). Returns the file written, or None.
+
+    With ``thumb`` not in ``image.targets`` only a file xenotag painted earlier is
+    touched: it gets its original back.
+    """
+    if item.get("Type") == "Movie":
+        film_stem = Path(item_root).stem if item_root else None
+    elif item_folder == Path(item_root):
+        film_stem = None
+    else:
+        return None  # a series whose own folder is not there: this is a season's folder
+    if cfg.image.paints_thumb and (groups or rating_group):
+        return apply_landscape_overlay(item_folder, film_stem, groups, rating_group, cfg.image)
+    return restore_landscape(item_folder, film_stem, cfg.image)
 
 
 def _get_file_mtime(path: str) -> float:
