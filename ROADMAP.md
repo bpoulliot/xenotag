@@ -4030,6 +4030,7 @@ webhook resolves the wrong item.)*
 | I20 | **A docs-only PR ran the whole CI** (~/docker I295): every `.md`-only PR waited on the full suite, the probe self-tests and a no-cache image build plus Trivy, and a branch push ran all of it a second time. Nothing checked that two roadmap items do not share an ID | 2 | 2 | **DONE 2026-11-22** — gate [#192](https://github.com/bpoulliot/xenotag/pull/192); docs-lane proof [#193](https://github.com/bpoulliot/xenotag/pull/193) | — |
 | I21 | **The Release workflow cannot push to `main`.** `release.yml` commits the VERSION bump and runs `git push origin main`; since the `main branch protection` ruleset lost its bypass actors (updated 2026-11-28, the ~/docker I226 decision: no bypass, merge only) GitHub refuses it (run `47747779630`, 2026-12-07: "Changes must be made through a pull request", "3 of 3 required status checks are expected"). Nothing is pushed or tagged, so it fails safe | 3 | 2 | **NEEDS DECISION**: how a release lands its VERSION bump. v1.14.0 used the recipe in *I21* below | — |
 | I22 | **CI and the image resolved their tools at run time** (~/docker I320): `pip install ruff black bandit pip-audit` and `pytest` with no version, actions on moving tags (Trivy on `master`), the base image on a tag, so an upstream release could turn `main` red, or change the shipped image, with nothing in the tree changed. Pinned: `uv.lock` + `uv sync --frozen` (CI and the Dockerfile), actions by commit, base image by digest, Trivy by release, uv by version + installer sha256; `bump-pins.yml` moves them monthly (and on a pip-audit finding) in one PR that merges itself on green | 3 | 2 | **DONE 2026-12-07** — the bump job waits on the repo secret `PIN_BUMP_TOKEN` (operator) | — |
+| I23 | **An advisory with no fixed release blocks every code PR.** `pip-audit` reports CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, published 2026-12-22, moderate) in Pillow 13.0.0, which is the newest release, so the required check `lint-and-security` fails on every PR that is not docs-only, the bump PR #205 included, and no version bump clears it | 4 | 1 | **NEEDS DECISION**: how CI treats an advisory with no fix; (a) recommended — see *I23* below | — |
 
 **I21 — FILED 2026-12-07 by overnight queue item 82 (found when the v1.14.0 Release run was refused). NEEDS DECISION.**
 - *What happens.* `release.yml` bumps `VERSION`, commits it, and runs `git push origin main`, then pushes the tag and
@@ -4047,6 +4048,26 @@ webhook resolves the wrong item.)*
   worked once and needs nothing new.
 - *Shares the cause:* happenhere: the same `release.yml` (`git push origin main` with `GH_PAT`) under a ruleset with no
   bypass actors (read 2026-12-07), so its next release is refused the same way. Recorded in ~/docker TODO I226.
+
+**I23 — FILED 2026-12-23 by overnight queue item B35 (found when #206's `lint-and-security` went red). NEEDS DECISION.**
+- *What happens.* `pip-audit` in `ci.yml` exits 1 on any known vulnerability, fixed or not. The advisory covers every
+  Pillow up to 13.0.0 and lists no fixed version; PyPI's newest is 13.0.0 (both read 2026-12-23). #205
+  (`bump/pins-20261222`) and #206 fail on it. `main`'s own last CI run predates the advisory. `docker-build` (Trivy)
+  passed on both PRs. A docs-only PR skips the audit, so it still merges.
+- *Exposure here: none found.* The defect is a divide or modulo by `-1` in `PIL.ImageMath` on a mode-`I` image, which
+  crashes the process. Nothing in `app/`, `scripts/` or `tests/` names `ImageMath`, and in Pillow itself only
+  `ImageMath.py` does. xenotag converts every poster to `RGBA` on open.
+- *Options.*
+  - **(a) recommended.** `pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9` in `ci.yml`, with the reason beside it, and a
+    test that fails once `uv.lock` holds a Pillow newer than 13.0.0, so the ignore cannot outlive the fix. The same
+    ignore goes into `audit_finding()` in `scripts/bump_pins.py`, or the daily job keeps finding a bump due.
+  - (b) Wait for a fixed Pillow. Nothing but docs merges until then (U12 and I21 are waiting), and #205 has to be
+    closed first, because no new bump opens while it is open.
+  - (c) Fail only on advisories that name a fixed version. This handles the next one too, but an unfixed advisory that
+    does reach this app would then pass without anyone looking at it.
+- *Not done:* no ignore was added. It relaxes a security gate, and B35's item did not authorise that.
+- *Shares the cause:* any repo whose CI gates on `pip-audit`. Of the local repos that run it, accesslens also pins
+  Pillow (12.3.0), so this advisory covers it too; whether its audit step blocks a merge was not checked.
 
 **I22 — DONE 2026-12-07 (queue item `~/docker` I320, xenotag).**
 - *What changed.* `requirements.txt` and `requirements-dev.txt` are gone: the runtime pins moved into
