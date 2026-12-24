@@ -71,6 +71,7 @@ Rendered by the real overlay code over synthetic backgrounds, at the shipped def
 - Every badge stays inside the poster margins, measured on the part of the poster a Jellyfin card shows (a centred 2:3 crop of any poster within 20% of 2:3): a long group wraps onto a second row, and anything that still does not fit is counted in a `+N` pill of the group's colour, never dropped silently. Preferred languages (`image.prefer_languages`) come first, so they are the ones shown. The rating badge is never covered, even on a very wide image with `normalize_portrait` off
 - Automatic portrait padding for square or landscape source images (blurred edge-fill extension)
 - Original posters are backed up with a `.orig` suffix before the first overlay
+- **Landscape image, opt-in** (`thumb` in `image.targets`): the same badges on the series or movie image Jellyfin shows in Continue Watching and Next Up. The tags share two rows and are sized by the image's height. Only an image stored beside the media is painted (`landscape.*`, `thumb.*`, or a film's `<file>-landscape.*` / `<file>-thumb.*`, as PNG or JPEG), from its own `.orig`; none is created, and one that Jellyfin keeps in its own metadata folder is out of reach
 
 ### Scanning
 - **Full scan**: re-processes every item in the library
@@ -298,13 +299,13 @@ ends with a `Ratings:` line counting where each rating came from. A poster whose
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `image.targets` | list | `[poster.jpg, ...]` | Poster filenames to search for in each item folder |
-| `image.backup_suffix` | string | `".orig"` | Suffix appended to original poster backups |
+| `image.targets` | list | `[poster.jpg, ...]` | Which images are painted: the poster filenames to search for in each item folder (`poster` stands for the four default names), plus `thumb` to opt in to the landscape image. Add `thumb` to the list you have; it is painted at the next full scan. Take it out again and the next full scan puts each original back. |
+| `image.backup_suffix` | string | `".orig"` | Suffix appended to original image backups |
 | `image.badge_position` | string | `"bottom-left"` | Main badge group position: `bottom-left`, `bottom-right`, `top-left`, `top-right`. |
 | `image.rating_position` | string | `"top-left"` | Content-rating badge corner, same four values. If it matches `badge_position` the two stack, rating nearest the corner; on the same edge but opposite sides, the badge row beside the rating is shortened so the two never touch. An unrecognised value falls back to `top-left` with a warning. |
 | `image.badge_opacity` | float | `1.0` | Badge fill opacity (0.0–1.0). This is a contrast control: below `1.0` the poster shows through the badge and the label's rendered contrast drops below the figure quoted for each colour. With the shipped palette, `0.98` is the floor for WCAG AAA and `0.80` for AA, measured on the rendered poster — the palette trades contrast headroom for colour-blind separation, so there is little room below `1.0` — the Badge settings page shows the rendered figure as you move the slider, and `scripts/measure_badge_contrast.py` prints the same numbers. |
 | `image.badge_size` | string | `"tv"` | Base font size tier: `desktop`, `tv`, `tv_plus` |
-| `image.normalize_portrait` | bool | `true` | Pad square/landscape images to 2:3 portrait ratio |
+| `image.normalize_portrait` | bool | `true` | Pad square/landscape posters to 2:3 portrait ratio (never the `thumb` image) |
 | `image.show_video_badges` | bool | `true` | Render video group badge |
 | `image.show_audio_badges` | bool | `true` | Render audio group badge |
 | `image.show_sub_badges` | bool | `true` | Render subtitle group badge |

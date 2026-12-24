@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import string
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -651,6 +652,26 @@ def _place_pill(
     _composite_pill(layer, xy, _glow_tile(tile.size), tile)
 
 
+def _adaptive_backups(groups: list[BadgeGroup], rating_group: BadgeGroup | None, cfg: ImageConfig) -> dict[str, str]:
+    """Main fill -> backup fill for every group, or ``{}`` when no row may adapt.
+
+    Roadmap P6. Off (the default) passes no backup, so no row samples the
+    poster and every render is byte-identical to one made before P6 existed.
+    Nor at 100% opacity: an opaque badge hides the poster, so the region
+    under it cannot change what renders -- which is what the checkbox says.
+    A pill finds its backup by its main fill, so a "+N" pill counting a group
+    that had no row of its own (roadmap P7) follows that group's backup. Two
+    groups sharing a main fill share the first one's backup, and so keep
+    rendering alike.
+    """
+    backups: dict[str, str] = {}
+    if cfg.adapt_badge_colors and badge_alpha(cfg.badge_opacity) < 255:
+        for g in [*groups, *([rating_group] if rating_group else [])]:
+            if g.backup_fill_color is not None:
+                backups.setdefault(g.fill_color, g.backup_fill_color)
+    return backups
+
+
 def render_badge_groups(
     base: Image.Image,
     groups: list[BadgeGroup],
@@ -679,19 +700,7 @@ def render_badge_groups(
     row_w = img_w - 2 * p["margin"]
     draw = (p["alpha"], p["font_size"], p["pad_h"], p["pad_v"], p["col_gap"], p["row_gap"], p["margin"], region)
 
-    # Roadmap P6. Off (the default) passes no backup, so no row samples the
-    # poster and every render is byte-identical to one made before P6 existed.
-    # Nor at 100% opacity: an opaque badge hides the poster, so the region
-    # under it cannot change what renders -- which is what the checkbox says.
-    # A pill finds its backup by its main fill, so a "+N" pill counting a group
-    # that had no row of its own (roadmap P7) follows that group's backup. Two
-    # groups sharing a main fill share the first one's backup, and so keep
-    # rendering alike.
-    backups: dict[str, str] = {}
-    if cfg.adapt_badge_colors and p["alpha"] < 255:
-        for g in [*groups, *([rating_group] if rating_group else [])]:
-            if g.backup_fill_color is not None:
-                backups.setdefault(g.fill_color, g.backup_fill_color)
+    backups = _adaptive_backups(groups, rating_group, cfg)
     adapt = {"backups": backups, "poster": result} if backups else {}
 
     # Roadmap B10. The rating and the tag rows each have their own corner, and
@@ -767,6 +776,140 @@ def render_badge_groups(
     return result
 
 
+# Roadmap U12, layout B. A landscape image is sized by its HEIGHT: one this tall
+# gets the pill a 1000px-wide poster gets, ~6% of the height at "desktop". By
+# width, as a poster is, a 1920x1080 image would get pills about twice as tall.
+_LANDSCAPE_REFERENCE_HEIGHT = 1080
+
+# The rows ALL tag groups share on a landscape image (a poster gives each its own).
+_LANDSCAPE_ROWS = 2
+
+
+def _landscape_params(img_h: int, cfg: ImageConfig) -> dict:
+    return _compute_layout_params(round(img_h * _REFERENCE_WIDTH / _LANDSCAPE_REFERENCE_HEIGHT), cfg)
+
+
+def _flow_shared_rows(
+    groups: list[BadgeGroup], widths: list[int], font, pad_h: int, col_gap: int
+) -> tuple[list[list[_Pill]], list[int]]:
+    """Flow every group through the same rows, one after another (roadmap U12).
+
+    The wrapping rules are `_flow_rows()`'s, over all the labels as one list, so
+    what is hidden is always the tail: the last group's last badges first. The
+    last row closes with a ``+N`` pill per group that lost badges, in its colour.
+    Returns ``len(widths)`` rows and the badges hidden per group.
+    """
+    flowed, _ = _flow_rows([label for g in groups for label in g.labels], widths, font, pad_h, col_gap)
+    # Whose badge each drawn one is. _flow_rows() draws badges strictly in order
+    # and skips only those wider than every row, so counting along is exact.
+    widest = max(widths)
+    owned = [(i, atom) for i, g in enumerate(groups) for label in g.labels for atom in _atoms(label)]
+    drawable = iter([i for i, atom in owned if _pill_width(font, atom, pad_h) <= widest])
+    hidden = [sum(1 for i, _ in owned if i == n) for n in range(len(groups))]
+
+    rows: list[list[_Pill]] = []
+    owners: list[int] = []  # of the last row's pills
+    for flowed_row in flowed:
+        row, owners = [], []
+        for badges, w in flowed_row:
+            i = [next(drawable) for _ in badges][0]
+            hidden[i] -= len(badges)
+            row.append((" ".join(badges), w, groups[i].fill_color, groups[i].text_color, badges))
+            owners.append(i)
+        rows.append(row)
+    rows += [[] for _ in range(len(widths) - len(rows))]
+    if len(flowed) < len(widths):
+        owners = []
+
+    def count_pill(n: int, group: BadgeGroup) -> _Pill:
+        return f"+{n}", _pill_width(font, f"+{n}", pad_h), group.fill_color, group.text_color, ()
+
+    def row_width(pills: list[_Pill]) -> int:
+        return sum(pill[1] for pill in pills) + col_gap * max(0, len(pills) - 1)
+
+    def closing() -> list[_Pill]:
+        return [count_pill(n, groups[i]) for i, n in enumerate(hidden) if n]
+
+    last = rows[-1]
+    while last and row_width(last + closing()) > widths[-1]:
+        _, _, fill, text_color, badges = last.pop()
+        i = owners.pop()
+        hidden[i] += 1
+        if len(badges) > 1:
+            text = " ".join(badges[:-1])
+            last.append((text, _pill_width(font, text, pad_h), fill, text_color, badges[:-1]))
+            owners.append(i)
+    tail = closing()
+    if row_width(last + tail) > widths[-1]:
+        # Not even the counts fit side by side: one pill carries them all.
+        first = next(i for i, n in enumerate(hidden) if n)
+        tail = [count_pill(sum(hidden), groups[first])]
+        if row_width(tail) > widths[-1]:
+            tail = []
+    rows[-1] = last + tail
+    return rows, hidden
+
+
+def render_landscape_badges(
+    base: Image.Image,
+    groups: list[BadgeGroup],
+    rating_group: BadgeGroup | None,
+    cfg: ImageConfig,
+    placed: list | None = None,
+) -> Image.Image:
+    """Composite the badges onto a landscape (``Thumb``) image: roadmap U12, layout B.
+
+    The poster's pills in the poster's corners, laid out differently: sized by
+    the image's height, with the tag groups flowing one after another through at
+    most two rows. The rating and tag corners follow the poster's rules (roadmap
+    B10). ``placed`` is `render_badge_groups()`'s.
+    """
+    img_w, img_h = base.size
+    p = _landscape_params(img_h, cfg)
+    result = base.convert("RGBA") if base.mode != "RGBA" else base
+    font = _load_font(p["font_size"])
+    pitch = _measure_group_height(p["font_size"], p["pad_v"]) + p["row_gap"]
+    row_w = img_w - 2 * p["margin"]
+    draw = (p["alpha"], p["font_size"], p["pad_h"], p["pad_v"], p["col_gap"], p["row_gap"], p["margin"])
+    region = (0, 0, img_w, img_h)
+    backups = _adaptive_backups(groups, rating_group, cfg)
+    adapt = {"backups": backups, "poster": result} if backups else {}
+
+    rating_rects: list[tuple[int, int, int, int]] = []
+    if rating_group and rating_group.labels:
+        rows, _ = _layout_group(rating_group, 1, row_w, None, 0, font, p["pad_h"], p["col_gap"])
+        result, rating_rects = _draw_rows(result, rows, cfg.rating_position, *draw, region, **adapt)
+        if placed is not None:
+            placed.extend(("rating", r) for r in rating_rects)
+
+    same_corner = bool(rating_rects) and cfg.rating_position == cfg.badge_position
+    same_edge = bool(rating_rects) and cfg.rating_position.split("-")[0] == cfg.badge_position.split("-")[0]
+    shares_band = same_edge and not same_corner
+    rating_w = max(x + w for x, _, w, _ in rating_rects) - min(x for x, _, _, _ in rating_rects) if rating_rects else 0
+    reserve_w = rating_w + p["col_gap"] if shares_band else 0
+
+    tag_groups = [g for g in groups if g.labels]
+    avail = img_h - 2 * p["margin"] - (0 if shares_band or not rating_rects else pitch)
+    slots = min(_LANDSCAPE_ROWS, max(0, (avail + p["row_gap"]) // pitch))
+    if not tag_groups or not slots:
+        return result
+
+    # The fewest rows that hide nothing, else all of them. The row on the rating's
+    # band is the one at the edge: the last at the bottom, the first at the top.
+    is_bottom = "bottom" in cfg.badge_position
+    for n in range(1, slots + 1):
+        narrow = n - 1 if is_bottom else 0
+        widths = [max(0, row_w - (reserve_w if i == narrow else 0)) for i in range(n)]
+        rows, hidden = _flow_shared_rows(tag_groups, widths, font, p["pad_h"], p["col_gap"])
+        if not any(hidden):
+            break
+    offset = pitch if same_corner else 0
+    result, rects = _draw_rows(result, rows, cfg.badge_position, *draw, region, y_offset=offset, **adapt)
+    if placed is not None:
+        placed.extend(("tags", r) for r in rects)
+    return result
+
+
 def _make_placeholder(width: int, height: int, font_size: int) -> Image.Image:
     base = Image.new("RGBA", (width, height))
     draw = ImageDraw.Draw(base)
@@ -815,11 +958,26 @@ def apply_overlay(
     render badge overlay, and save back in place.
     Returns the modified image path, or None if no image found.
     """
-    image_path = _find_image(item_folder, cfg.targets)
+    image_path = _find_image(item_folder, cfg.poster_targets)
     if image_path is None:
         log.debug("No poster image found in %s", item_folder)
         return None
 
+    def render(base: Image.Image) -> Image.Image:
+        w, h = base.size
+        if cfg.normalize_portrait and w / h > _PORTRAIT_RATIO + 0.05:
+            log.debug("Padding %dx%d image to portrait: %s", w, h, image_path)
+            base = _pad_to_portrait(base)
+        return render_badge_groups(base, groups, rating_group, cfg)
+
+    return _paint(image_path, cfg, render)
+
+
+def _paint(image_path: Path, cfg: ImageConfig, render: Callable[[Image.Image], Image.Image]) -> Path | None:
+    """Back ``image_path`` up on its first paint, then write ``render(backup)`` over it.
+
+    Returns the path, or None when the file was left alone.
+    """
     backup = _backup_path(image_path, cfg.backup_suffix)
     if not backup.exists():
         if is_painted(image_path):
@@ -854,11 +1012,7 @@ def apply_overlay(
         log.warning("Image too large to overlay (%dx%d): %s", w, h, image_path)
         return None
 
-    if cfg.normalize_portrait and w / h > _PORTRAIT_RATIO + 0.05:
-        log.debug("Padding %dx%d image to portrait: %s", w, h, image_path)
-        base = _pad_to_portrait(base)
-
-    composited = render_badge_groups(base, groups, rating_group, cfg).convert("RGB")
+    composited = render(base).convert("RGB")
 
     try:
         composited.save(str(image_path), format="JPEG", quality=92, comment=PAINTED_MARKER)
@@ -876,6 +1030,64 @@ def apply_overlay(
     return image_path
 
 
+# Jellyfin's own names for a Thumb stored beside the media, in the order it tries
+# them (LocalImageProvider: a film's "<file>-" name before the plain one; the first
+# hit is the item's image). Only the first is painted: it is the one that is shown.
+_LANDSCAPE_NAMES = ("landscape", "thumb")
+_LANDSCAPE_EXTS = (".png", ".jpg", ".jpeg")
+
+
+def _landscape_files(item_folder: Path, film_stem: str | None) -> list[Path]:
+    """The landscape images in ``item_folder``, the one Jellyfin shows first.
+
+    ``film_stem`` is a film's file name without its extension. It is None for a
+    series, whose folder may hold ``<episode>-thumb.jpg`` files: those are the
+    episodes' images, never the series'.
+    """
+    found = []
+    for name in _LANDSCAPE_NAMES:
+        for stem in ([f"{film_stem}-{name}"] if film_stem else []) + [name]:
+            for ext in _LANDSCAPE_EXTS:
+                path = item_folder / (stem + ext)
+                if path.is_file() and path.stat().st_size:  # Jellyfin skips an empty file too
+                    found.append(path)
+    return found
+
+
+def apply_landscape_overlay(
+    item_folder: Path,
+    film_stem: str | None,
+    groups: list[BadgeGroup],
+    rating_group: BadgeGroup | None,
+    cfg: ImageConfig,
+) -> Path | None:
+    """Paint the item's landscape image from its own backup (roadmap U12).
+
+    `apply_overlay()` for the ``Thumb``: same backup rule, same marker. An item
+    with no landscape image is skipped; none is ever created.
+    """
+    files = _landscape_files(item_folder, film_stem)
+    if not files:
+        log.debug("No landscape image found in %s", item_folder)
+        return None
+    return _paint(files[0], cfg, lambda base: render_landscape_badges(base, groups, rating_group, cfg))
+
+
+def restore_landscape(item_folder: Path, film_stem: str | None, cfg: ImageConfig) -> Path | None:
+    """Put the clean ``.orig`` back over every landscape image xenotag painted.
+
+    For an item with no badge left, and for every item once ``thumb`` leaves
+    ``image.targets``. Unlike a poster, a painted landscape image always carries
+    PAINTED_MARKER, so one without it is somebody else's art and is left alone.
+    Returns a restored path, or None when there was nothing to do.
+    """
+    restored = None
+    for path in _landscape_files(item_folder, film_stem):
+        if _backup_path(path, cfg.backup_suffix).is_file() and is_painted(path):
+            restored = _restore(path, cfg) or restored
+    return restored
+
+
 def restore_original(item_folder: Path, cfg: ImageConfig) -> Path | None:
     """Put the clean ``.orig`` back over a painted poster; None when there is nothing to do.
 
@@ -885,9 +1097,11 @@ def restore_original(item_folder: Path, cfg: ImageConfig) -> Path | None:
     poster that is already clean is never rewritten (and Jellyfin never refreshed)
     on every scan. The backup is kept.
     """
-    image_path = _find_image(item_folder, cfg.targets)
-    if image_path is None:
-        return None
+    image_path = _find_image(item_folder, cfg.poster_targets)
+    return _restore(image_path, cfg) if image_path else None
+
+
+def _restore(image_path: Path, cfg: ImageConfig) -> Path | None:
     backup = _backup_path(image_path, cfg.backup_suffix)
     if not backup.is_file() or filecmp.cmp(backup, image_path, shallow=False):
         return None
@@ -902,7 +1116,7 @@ def restore_original(item_folder: Path, cfg: ImageConfig) -> Path | None:
         log.warning("Cannot restore %s from its backup: %s", image_path, exc)
         tmp.unlink(missing_ok=True)
         return None
-    log.info("Original restored (nothing to badge): %s", image_path)
+    log.info("Original restored: %s", image_path)
     return image_path
 
 
