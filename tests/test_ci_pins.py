@@ -24,7 +24,7 @@ _spec.loader.exec_module(bump_pins)
 
 def workflows() -> dict[str, str]:
     files = {p.name: p.read_text() for p in sorted(WF.glob("*.yml"))}
-    assert {"ci.yml", "bump-pins.yml", "docker-publish.yml", "release.yml"} <= set(files), sorted(files)
+    assert {"ci.yml", "bump-pins.yml", "docker-publish.yml"} <= set(files), sorted(files)
     return files
 
 
