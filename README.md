@@ -668,7 +668,46 @@ A pull request that changes only Markdown outside `app/`, `tests/`, `scripts/` a
 the test files in `tests/docs_lane.txt`. The install, lint, suite, probes, image build and Trivy steps are skipped.
 A push to `main` always runs in full.
 
-Publishing to `ghcr.io/bpoulliot/xenotag` happens automatically on semver tags (`v*.*.*`) via the Release workflow, with SBOM and provenance attestation included.
+### Releasing
+
+Publishing a GitHub release is what builds the image: `docker-publish.yml` runs on it and pushes
+`ghcr.io/bpoulliot/xenotag` as `:X.Y.Z`, `:X.Y` and `:latest`, with SBOM and provenance attestation included.
+Pushing a tag alone publishes nothing.
+
+`main` accepts changes only through a pull request with green checks, so the version bump is a pull request too:
+
+1. Pick the version: `minor` when the release adds a setting, otherwise `patch`. This must print nothing (the tag is free):
+
+   ```bash
+   git ls-remote --tags origin refs/tags/vX.Y.Z
+   ```
+
+2. From an up-to-date `origin/main`, open a pull request that changes only `VERSION`:
+
+   ```bash
+   git fetch origin
+   git switch -c chore/release-X.Y.Z origin/main
+   echo X.Y.Z > VERSION
+   git commit -m "chore: release vX.Y.Z" VERSION
+   git push -u origin chore/release-X.Y.Z
+   gh pr create --base main --title "chore: release vX.Y.Z" --body "VERSION bump for vX.Y.Z."
+   ```
+
+3. When every check is green, merge exactly the commit that was checked, then read the merge commit:
+
+   ```bash
+   gh pr merge <N> --merge --match-head-commit <full head SHA>
+   gh pr view <N> --json mergeCommit --jq .mergeCommit.oid
+   ```
+
+4. Publish the release on that merge commit:
+
+   ```bash
+   gh release create vX.Y.Z --target <full merge SHA> --title vX.Y.Z --generate-notes
+   ```
+
+5. Wait for the *Publish Docker Image* run to pass (`gh run list --workflow docker-publish.yml`). It reads `VERSION` at
+   the tag, so a tag on a commit without the bump builds an image that reports the old version.
 
 ---
 
