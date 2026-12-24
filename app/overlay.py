@@ -299,6 +299,32 @@ def _compute_layout_params(img_w: int, cfg: ImageConfig) -> dict:
     }
 
 
+_PORTRAIT_RATIO = 2 / 3  # target width:height for portrait posters
+
+# jellyfin-web's cardBuilder covers a portrait card with any poster whose aspect
+# is within this fraction of 2:3, centred (`background-size: cover`). Read in the
+# 12.2 and 12.4 images (roadmap B35).
+_CARD_COVER_TOLERANCE = 0.2
+
+
+def _card_region(img_w: int, img_h: int) -> tuple[int, int, int, int]:
+    """The ``(x, y, w, h)`` of a poster that a Jellyfin card shows (roadmap B35).
+
+    A poster near 2:3 is shown as a centred 2:3 crop, so a pill at the FILE's
+    margin is cut off on one that is not exactly 2:3. Outside the tolerance the
+    card shows the whole file, and so does a crop under 1 px a side, which is a
+    2:3 poster rounded to whole pixels.
+    """
+    whole = (0, 0, img_w, img_h)
+    if abs(img_w / img_h - _PORTRAIT_RATIO) / _PORTRAIT_RATIO > _CARD_COVER_TOLERANCE:
+        return whole
+    card_w, card_h = img_h * _PORTRAIT_RATIO, img_w / _PORTRAIT_RATIO
+    if img_w - card_w < 2 and img_h - card_h < 2:
+        return whole
+    w, h = min(img_w, round(card_w)), min(img_h, round(card_h))
+    return (img_w - w) // 2, (img_h - h) // 2, w, h
+
+
 def region_luminance(img: Image.Image, box: tuple[int, int, int, int]) -> float | None:
     """Mean WCAG relative luminance of ``img`` inside ``box`` (clipped to the image).
 
@@ -510,12 +536,14 @@ def _draw_rows(
     col_gap: int,
     row_gap: int,
     margin: int,
+    region: tuple[int, int, int, int],
     y_offset: int = 0,
     backups: dict[str, str] | None = None,
     poster: Image.Image | None = None,
 ) -> tuple[Image.Image, list[tuple[int, int, int, int]]]:
     """Draw one group's rows as a block ``y_offset`` px in from its corner's edge.
 
+    The corner is ``region``'s, the ``(x, y, w, h)`` of ``base`` a card shows.
     The rows read top to bottom at every corner; each is aligned to its corner's
     side. With ``backups`` (main fill -> backup fill) and ``poster`` given, each
     row's fills are chosen by the poster region that row covers (roadmap P6).
@@ -524,7 +552,7 @@ def _draw_rows(
     if not any(rows):
         return base, []
 
-    img_w, img_h = base.size
+    left, top, region_w, region_h = region
     pill_h = _measure_group_height(font_size, pad_v)
     is_bottom = "bottom" in position
     is_right = "right" in position
@@ -537,11 +565,11 @@ def _draw_rows(
         if not row:
             continue
         if is_bottom:
-            y = img_h - margin - pill_h - y_offset - (n - 1 - i) * (pill_h + row_gap)
+            y = top + region_h - margin - pill_h - y_offset - (n - 1 - i) * (pill_h + row_gap)
         else:
-            y = margin + y_offset + i * (pill_h + row_gap)
+            y = top + margin + y_offset + i * (pill_h + row_gap)
         row_w = sum(pill[1] for pill in row) + col_gap * (len(row) - 1)
-        x = (img_w - margin - row_w) if is_right else margin
+        x = left + ((region_w - margin - row_w) if is_right else margin)
         # Roadmap P6: sample exactly the strip this row's pills will cover, from
         # the bare poster -- not `base`, where a neighbouring row's glow may
         # already sit. Each wrap row decides for itself, and a "+N" pill counting
@@ -636,7 +664,12 @@ def render_badge_groups(
     pill drawn, ``kind`` being "rating" or "tags" -- so tests can check layout
     against the real render path rather than a re-implementation of it.
     """
-    img_w, img_h = base.size
+    # Roadmap B35, decision (a'). Everything below lays out on the part of the
+    # poster a Jellyfin card shows: pill size, row width and row count come from
+    # it, so the card reads like any 2:3 poster's. The art outside it is kept, and
+    # rectangles stay in the file's coordinates. On a 2:3 poster it is the file.
+    region = _card_region(*base.size)
+    _, _, img_w, img_h = region
     p = _compute_layout_params(img_w, cfg)
 
     result = base.convert("RGBA") if base.mode != "RGBA" else base
@@ -644,7 +677,7 @@ def render_badge_groups(
     row_h = _measure_group_height(p["font_size"], p["pad_v"])
     pitch = row_h + p["row_gap"]
     row_w = img_w - 2 * p["margin"]
-    draw = (p["alpha"], p["font_size"], p["pad_h"], p["pad_v"], p["col_gap"], p["row_gap"], p["margin"])
+    draw = (p["alpha"], p["font_size"], p["pad_h"], p["pad_v"], p["col_gap"], p["row_gap"], p["margin"], region)
 
     # Roadmap P6. Off (the default) passes no backup, so no row samples the
     # poster and every render is byte-identical to one made before P6 existed.
@@ -683,7 +716,7 @@ def render_badge_groups(
     rating_w = max(x + w for x, _, w, _ in rating_rects) - min(x for x, _, _, _ in rating_rects) if rating_rects else 0
     reserve_w = rating_w + p["col_gap"] if shares_band else 0
 
-    # Roadmap P7, decision (d). The tag stack is clamped to the canvas: it gets
+    # Roadmap P7, decision (d). The tag stack is clamped to the region: it gets
     # the rows between the margins, less the rating's row unless the rating
     # shares a band with a narrowed tag row -- so the rating is never covered.
     # Each group gets one row, then up to _ROW_BUDGET as rows allow; what is
@@ -746,9 +779,6 @@ def _make_placeholder(width: int, height: int, font_size: int) -> Image.Image:
     label_font = _load_font(max(font_size - 2, 10))
     draw.text((width // 2, height // 2), "PREVIEW", fill=(80, 95, 120, 160), anchor="mm", font=label_font)
     return base
-
-
-_PORTRAIT_RATIO = 2 / 3  # target width:height for portrait posters
 
 
 def _pad_to_portrait(img: Image.Image) -> Image.Image:

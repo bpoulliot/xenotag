@@ -24,8 +24,14 @@ independent reads of each render:
   fill colour. It must agree with the reported rectangles, or the hook is not
   describing the render and every number from it is void.
 
+The poster is not all a viewer sees. jellyfin-web shows a poster within 20% of
+2:3 as a centred 2:3 crop, so the probe also reads every pill against that
+**card** (roadmap B35), and the margin it holds pills to is the one of the width
+the card shows. The crop comes from ``measure_card_crop.card_crop()``, written
+from jellyfin-web's rule, not from the renderer's own idea of it.
+
 Per render it counts: pills crossing the poster margin, pills off the canvas,
-tag pills overlapping the rating, tag rows overlapping each other; hidden
+pills outside the card, tag pills overlapping the rating, tag rows overlapping each other; hidden
 metadata (labels dropped, labels truncated, badges hidden -- a badge being a
 label's codec/format or one of its language codes); and three ways hiding can
 be wrong: a hidden badge no ``+N`` counts (or a ``+N`` that over-counts), a
@@ -39,9 +45,10 @@ drawn out of their label order (which would defeat ``prefer_languages``).
     python3 scripts/measure_pill_containment.py --budget      # what not hiding would cost
     python3 scripts/measure_pill_containment.py --db /tmp/copy/state.db --badge-size desktop
 
-The full grid is 4 tag sets x 5 aspects x 4 widths x 3 sizes x 16 corner
+The full grid is 4 tag sets x 9 aspects x 4 widths x 3 sizes x 16 corner
 pairs, with ``normalize_portrait`` both off and on for the aspects it pads:
-6,144 renders, ~9 min on chromaserv (2026-09-26). It exits 1 if any render
+9,984 renders (the 6,144 before B35 added four aspects took ~9 min on
+chromaserv, 2026-09-26). It exits 1 if any render
 crosses the margin, overlaps, or hides a badge without counting it. Before P7
 shipped it did, at 2.39:1 with padding off (192 renders), and every hiding
 render was uncounted. Hiding itself is reported, not failed: a 2-row budget per
@@ -71,6 +78,7 @@ from app.config import AppConfig, ImageConfig  # noqa: E402
 from app.overlay import BadgeGroup  # noqa: E402
 from app.pipeline import _make_badge_groups  # noqa: E402
 from app.scanner import AudioTrack, MediaInfo, SubTrack  # noqa: E402
+from scripts.measure_card_crop import CARD_ASPECT, card_crop  # noqa: E402
 
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
 SIZES = ("desktop", "tv", "tv_plus")
@@ -78,7 +86,20 @@ WIDTHS = (300, 600, 1000, 2000)
 # (name, width units, height units). 16:9 is a backdrop; 1:1 is the short poster.
 # 2.39:1 (a scope backdrop) is beyond the spec's grid: it is the first common
 # aspect past where the heaviest set stops fitting (see --breakpoints).
-ASPECTS = (("2:3", 2, 3), ("27:40", 27, 40), ("16:9", 16, 9), ("1:1", 1, 1), ("2.39:1", 239, 100))
+# The last four are off-2:3 posters a card crops (roadmap B35): TVDB's 680x1000,
+# 0.70, the widest that normalize_portrait leaves unpadded (0.7167 sits on its
+# tolerance, so it runs both padded and not), and a narrow 0.594.
+ASPECTS = (
+    ("2:3", 2, 3),
+    ("27:40", 27, 40),
+    ("16:9", 16, 9),
+    ("1:1", 1, 1),
+    ("2.39:1", 239, 100),
+    ("0.68", 680, 1000),
+    ("0.70", 700, 1000),
+    ("0.7167", 7167, 10000),
+    ("0.594", 594, 1000),
+)
 ELLIPSIS = "…"
 COUNT_PILL = re.compile(r"\+(\d+)")
 
@@ -191,7 +212,7 @@ def render(
     if len(texts) != len(placed):
         raise RuntimeError(f"{len(texts)} tiles drawn but {len(placed)} rectangles reported: hook and render disagree")
     pills = [Pill(kind, fill, text, tuple(rect)) for (kind, rect), (text, fill) in zip(placed, texts, strict=True)]
-    margin = overlay._compute_layout_params(canvas[0], cfg)["margin"]
+    margin = overlay._compute_layout_params(round(card_box(canvas)[2]), cfg)["margin"]
     return Render(canvas, margin, pills, image, groups, rating)
 
 
@@ -208,6 +229,24 @@ def crosses_margin(rect, size, margin) -> bool:
     x, y, w, h = rect
     W, H = size
     return x < margin or y < margin or x + w > W - margin or y + h > H - margin
+
+
+def card_box(size: tuple[int, int]) -> tuple[float, float, float, float]:
+    """The ``(x, y, w, h)`` of the file a Jellyfin card shows, in fractional px: the
+    centred 2:3 crop, or the whole file where the card does not cover it. A crop
+    under 1 px a side (a 2:3 poster rounded to whole pixels) counts as none."""
+    W, H = size
+    crop = card_crop(W, H)
+    if crop is None or crop[1] < 1:
+        return 0, 0, W, H
+    axis, c = crop
+    return (c, 0, H * CARD_ASPECT, H) if axis == "x" else (0, c, W, W / CARD_ASPECT)
+
+
+def outside_card(rect, size) -> bool:
+    x, y, w, h = rect
+    cx, cy, cw, ch = card_box(size)
+    return x < cx or y < cy or x + w > cx + cw or y + h > cy + ch
 
 
 def exact_fill_bbox(image: Image.Image, hex_color: str):
@@ -291,6 +330,7 @@ def check(r: Render) -> dict:
         "pills": len(r.pills),
         "margin": sum(crosses_margin(p.rect, r.size, r.margin) for p in r.pills),
         "off_canvas": sum(crosses_margin(p.rect, r.size, 0) for p in r.pills),
+        "card": sum(outside_card(p.rect, r.size) for p in r.pills),
         "rating_overlap": sum(intersects(t.rect, q.rect) for t in tags for q in rating),
         "tag_overlap": sum(
             intersects(a.rect, b.rect)
@@ -405,6 +445,7 @@ def run_grid() -> list[dict]:
 VIOLATIONS = (
     "margin",
     "off_canvas",
+    "card",
     "rating_overlap",
     "tag_overlap",
     "drawn_margin",
@@ -617,6 +658,24 @@ def self_test() -> int:
     expect(not crosses_margin((12, 12, 50, 20), (100, 100), 12), "a rect touching the margin line passes")
     expect(crosses_margin((11, 12, 50, 20), (100, 100), 12), "a rect 1 px into the margin fails")
     expect(crosses_margin((40, 69, 48, 20), (100, 100), 12), "a rect 1 px into the bottom margin fails")
+
+    # The card (roadmap B35), against sizes worked out by hand from jellyfin-web's rule.
+    expect(card_box((1000, 1500)) == (0, 0, 1000, 1500), "a 2:3 poster's card is the whole file")
+    expect(card_box((853, 1280)) == (0, 0, 853, 1280), "a 2:3 poster rounded to whole pixels is still whole")
+    expect(card_box((1920, 1080)) == (0, 0, 1920, 1080), "a 16:9 image is not cropped by the card")
+    wide = card_box((1000, 1426))
+    expect(abs(wide[0] - 24.67) < 0.01 and abs(wide[2] - 950.67) < 0.01, f"1000x1426 loses 24.67 px a side {wide}")
+    tall = card_box((932, 1568))
+    expect(tall[1] == 85 and tall[3] == 1398, f"932x1568 loses 85 px top and bottom {tall}")
+    expect(outside_card((12, 700, 200, 60), (1000, 1426)), "a pill at the file's margin is cut by a 1000x1426 card")
+    expect(not outside_card((36, 700, 200, 60), (1000, 1426)), "a pill inside the 1000x1426 crop is not")
+    expect(outside_card((12, 1496, 200, 60), (932, 1568)), "a pill in the bottom row of 932x1568 is below its card")
+    expect(not outside_card((12, 1496, 200, 60), (500, 1568)), "the same pill on a poster no card crops is not")
+
+    planted_card = [Pill("tags", fill, "SD", (12, 700, 200, 60)), Pill("tags", fill, "SD", (36, 800, 200, 60))]
+    blank = Image.new("RGBA", (1000, 1426), (0, 0, 0, 0))
+    cut = check(Render((1000, 1426), 11, planted_card, blank, [], None))["card"]
+    expect(cut == 1, f"check() counts the one planted pill the card cuts, not its neighbour inside it ({cut})")
 
     # Degenerate: nothing to draw gives nothing.
     empty = check(render((1000, 1500), [], None, base_cfg))
